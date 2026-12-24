@@ -54,6 +54,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.UUID
 
 /**
  * Receives ACTION_SEND audio/video intents (e.g. WhatsApp .opus/.m4a/.ogg voice notes or .mp4 clips),
@@ -274,14 +275,17 @@ class AudioShareReceiverActivity : ComponentActivity() {
         val text = fullTranscript.trim()
         if (text.isBlank()) return
         lifecycleScope.launch {
+            val now = System.currentTimeMillis()
             val title = fileName.substringBeforeLast('.').ifBlank { "Imported Audio" }
             container.database.typewriterDraftDao().upsert(
                 TypewriterDraftEntity(
+                    id = UUID.randomUUID().toString(),
                     title = title,
                     content = text,
                     folder = "Imports",
                     pinned = false,
-                    updatedAtMillis = System.currentTimeMillis()
+                    createdAtMillis = now,
+                    updatedAtMillis = now
                 )
             )
             finish()

@@ -559,67 +559,7 @@ private fun ModelPickerField(
                         }
                     )
                 }
-                Text("Protocol", style = MaterialTheme.typography.labelLarge)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ProviderProtocol.entries.forEach { proto ->
-                    val selected = selectedProtocol == proto
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(
-                                if (selected) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.surface
-                            )
-                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
-                            .clickable { selectedProtocol = proto }
-                            .padding(horizontal = 10.dp, vertical = 5.dp)
-                    ) {
-                        Text(
-                            text = proto.label,
-                            color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                            style = MaterialTheme.typography.labelSmall
-                        )
-                    }
-                }
-            }
-
-            if (selectedProtocol == ProviderProtocol.CUSTOM_ASR) {
-                OutlinedTextField(
-                    value = customAuthHeader,
-                    onValueChange = { customAuthHeader = it },
-                    label = { Text("Auth Header Name") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = customAuthPrefix,
-                    onValueChange = { customAuthPrefix = it },
-                    label = { Text("Auth Prefix (e.g. 'Bearer ')") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = customAudioField,
-                    onValueChange = { customAudioField = it },
-                    label = { Text("Audio Multipart Field Name") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = customResponsePath,
-                    onValueChange = { customResponsePath = it },
-                    label = { Text("Response JSON Path (e.g. text or data.transcript)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-
-            HorizontalDivider()
+                HorizontalDivider()
             }
 
             filteredStandard.take(60).forEach { modelId ->

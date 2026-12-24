@@ -184,7 +184,9 @@ class VoiceProfileRepository(
                 val ended: Boolean
                 if (isNameCandidate) {
                     run.add(word)
-                    ended = token.lastOrNull() in charArrayOf(',', ';', ':', '.', '!', '?', ')')
+                    ended = token.lastOrNull()?.let {
+                        it in charArrayOf(',', ';', ':', '.', '!', '?', ')')
+                    } == true
                 } else {
                     ended = true
                 }

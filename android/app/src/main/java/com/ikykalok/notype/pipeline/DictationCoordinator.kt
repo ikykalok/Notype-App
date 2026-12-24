@@ -6,6 +6,7 @@ import com.ikykalok.notype.data.ApiProviderEntity
 import com.ikykalok.notype.data.DictationMode
 import com.ikykalok.notype.data.EncryptedKeyStore
 import com.ikykalok.notype.data.NotypeLanguages
+import com.ikykalok.notype.data.ProviderPreset
 import com.ikykalok.notype.data.ProviderProtocol
 import com.ikykalok.notype.data.ProviderRepository
 import com.ikykalok.notype.data.RunLogDao
