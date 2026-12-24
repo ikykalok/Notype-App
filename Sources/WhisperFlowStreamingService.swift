@@ -128,7 +128,7 @@ final class WhisperFlowStreamingService: NSObject, RealtimeTranscriptFinalizing 
 
     static func probeReady(baseURL: String, apiKey: String = "") async throws -> WhisperFlowReadyInfo {
         guard let httpBase = httpBaseURL(from: baseURL) else {
-            throw TranscriptionError.invalidURL
+            throw TranscriptionError.submissionFailed("Invalid provider URL")
         }
         var request = URLRequest(url: httpBase.appendingPathComponent("ready"))
         request.httpMethod = "GET"
@@ -163,7 +163,7 @@ final class WhisperFlowStreamingService: NSObject, RealtimeTranscriptFinalizing 
         timeoutSeconds: TimeInterval = 30
     ) async throws -> String {
         guard let httpBase = httpBaseURL(from: baseURL) else {
-            throw TranscriptionError.invalidURL
+            throw TranscriptionError.submissionFailed("Invalid provider URL")
         }
         let rawBytes = try Data(contentsOf: wavFileURL)
         let pcmData = rawBytes.count > 44 && rawBytes.starts(with: Data("RIFF".utf8))
@@ -175,7 +175,7 @@ final class WhisperFlowStreamingService: NSObject, RealtimeTranscriptFinalizing 
         if !language.isEmpty { items.append(URLQueryItem(name: "language", value: language)) }
         if !items.isEmpty { comps?.queryItems = items }
 
-        guard let url = comps?.url else { throw TranscriptionError.invalidURL }
+        guard let url = comps?.url else { throw TranscriptionError.submissionFailed("Invalid provider URL") }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.timeoutInterval = timeoutSeconds
@@ -199,7 +199,7 @@ final class WhisperFlowStreamingService: NSObject, RealtimeTranscriptFinalizing 
 
     func start() throws {
         guard let url = Self.webSocketURL(from: configuration.baseURL) else {
-            throw TranscriptionError.invalidURL
+            throw TranscriptionError.submissionFailed("Invalid provider URL")
         }
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = 10

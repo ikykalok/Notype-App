@@ -156,7 +156,7 @@ enum ProviderAdapters {
         if base.isEmpty { base = "https://api.sarvam.ai" }
         while base.hasSuffix("/") { base.removeLast() }
         guard let endpoint = URL(string: "\(base)/speech-to-text") else {
-            throw TranscriptionError.invalidURL
+            throw TranscriptionError.submissionFailed("Invalid provider URL")
         }
 
         var parts: [String] = []
@@ -214,7 +214,7 @@ enum ProviderAdapters {
         ]
         if !language.isEmpty { q.append(URLQueryItem(name: "language", value: language)) }
         comps?.queryItems = q
-        guard let url = comps?.url else { throw TranscriptionError.invalidURL }
+        guard let url = comps?.url else { throw TranscriptionError.submissionFailed("Invalid provider URL") }
 
         let wavData = try Data(contentsOf: fileURL)
         var req = URLRequest(url: url)
@@ -247,7 +247,7 @@ enum ProviderAdapters {
         if base.isEmpty { base = "https://api.elevenlabs.io/v1" }
         while base.hasSuffix("/") { base.removeLast() }
         guard let url = URL(string: "\(base)/speech-to-text") else {
-            throw TranscriptionError.invalidURL
+            throw TranscriptionError.submissionFailed("Invalid provider URL")
         }
         let wavData = try Data(contentsOf: fileURL)
         let boundary = UUID().uuidString
@@ -283,7 +283,7 @@ enum ProviderAdapters {
         timeoutSeconds: TimeInterval = 30
     ) async throws -> String {
         guard let url = URL(string: baseURL.trimmingCharacters(in: .whitespacesAndNewlines)) else {
-            throw TranscriptionError.invalidURL
+            throw TranscriptionError.submissionFailed("Invalid provider URL")
         }
         let wavData = try Data(contentsOf: fileURL)
         let boundary = UUID().uuidString
@@ -333,7 +333,7 @@ enum ProviderAdapters {
         if base.isEmpty { base = "https://api.anthropic.com/v1" }
         while base.hasSuffix("/") { base.removeLast() }
         if !base.hasSuffix("/v1") { base += "/v1" }
-        guard let url = URL(string: "\(base)/messages") else { throw TranscriptionError.invalidURL }
+        guard let url = URL(string: "\(base)/messages") else { throw TranscriptionError.submissionFailed("Invalid provider URL") }
 
         var payload: [String: Any] = [
             "model": model.isEmpty ? "claude-sonnet-4-6" : model,
@@ -383,7 +383,7 @@ enum ProviderAdapters {
         let modelId = (model.isEmpty ? "gemini-2.5-flash" : model)
             .replacingOccurrences(of: "models/", with: "")
         guard let url = URL(string: "\(base)/models/\(modelId):generateContent") else {
-            throw TranscriptionError.invalidURL
+            throw TranscriptionError.submissionFailed("Invalid provider URL")
         }
 
         var payload: [String: Any] = [
