@@ -88,11 +88,11 @@ final class OfflineModelManager: ObservableObject {
     }
 
     func isDownloaded(_ idOrFilename: String) -> Bool {
-        Self.validateGGMLFile(modelURL(for: idOrFilename))
+        Self.validateGGMLFile(at: modelURL(for: idOrFilename))
     }
 
     func importLocalModel(from sourceURL: URL) throws -> URL {
-        guard Self.validateGGMLFile(sourceURL) else {
+        guard Self.validateGGMLFile(at: sourceURL) else {
             throw NSError(domain: "NotypeOffline", code: 1, userInfo: [NSLocalizedDescriptionKey: "Invalid GGML/GGUF model header."])
         }
         let dest = modelsDirectory.appendingPathComponent(sourceURL.lastPathComponent)
@@ -129,7 +129,7 @@ final class OfflineModelManager: ObservableObject {
         downloadTask = Task.detached(priority: .utility) { [weak self] in
             guard let self else { return }
             let dest = self.modelURL(for: spec.id)
-            if Self.validateGGMLFile(dest) {
+            if Self.validateGGMLFile(at: dest) {
                 await MainActor.run {
                     self.activeDownloadModelID = nil
                     self.activeDownloadProgress = nil
@@ -158,7 +158,7 @@ final class OfflineModelManager: ObservableObject {
                     try Task.checkCancellation()
                     buf.append(b)
                     if buf.count >= 131_072 {
-                        handle.write(buf)
+                        try handle.write(contentsOf: buf)
                         written += Int64(buf.count)
                         buf.removeAll(keepingCapacity: true)
                         if total > 0 {
@@ -168,10 +168,10 @@ final class OfflineModelManager: ObservableObject {
                     }
                 }
                 if !buf.isEmpty {
-                    handle.write(buf)
+                    try handle.write(contentsOf: buf)
                 }
                 try handle.close()
-                guard Self.validateGGMLFile(part) else {
+                guard Self.validateGGMLFile(at: part) else {
                     try? FileManager.default.removeItem(at: part)
                     throw NSError(domain: "NotypeOffline", code: 2, userInfo: [NSLocalizedDescriptionKey: "Corrupt GGML download."])
                 }
@@ -221,7 +221,7 @@ enum OfflineWhisperRunner {
     ) async throws -> (text: String, segments: [AlignedSegment]) {
         let mgr = OfflineModelManager.shared
         let modelURL = mgr.modelURL(for: modelID)
-        guard OfflineModelManager.validateGGMLFile(modelURL) else {
+        guard OfflineModelManager.validateGGMLFile(at: modelURL) else {
             throw TranscriptionError.submissionFailed("Offline model \(modelID) is not downloaded. Open Settings to download it.")
         }
         guard let cliURL = findWhisperCLI() else {
@@ -244,7 +244,7 @@ enum OfflineWhisperRunner {
         if translate { args.append("-tr") }
         if tdrz { args.append("-tdrz") }
         let vadURL = mgr.modelURL(for: vadModelID)
-        if let vadConfig, OfflineModelManager.validateGGMLFile(vadURL) {
+        if let vadConfig, OfflineModelManager.validateGGMLFile(at: vadURL) {
             args += [
                 "--vad", "--vad-model", vadURL.path,
                 "--vad-threshold", String(format: "%.2f", vadConfig.threshold),

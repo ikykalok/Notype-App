@@ -19,7 +19,7 @@ enum UpgradeEngineTests {
         fake.append(Data(count: 5000))
         let fileURL = mgr.modelURL(for: "tiny.en-q5_1")
         try? fake.write(to: fileURL)
-        assert(OfflineModelManager.validateGGMLFile(fileURL))
+        assert(OfflineModelManager.validateGGMLFile(at: fileURL))
 
         assert(WhisperTextNormalizers.whisperLanguages.count >= 99)
         assert(WhisperTextNormalizers.normalizeEnglish("I saw 1 cat and $1 or 1.5%") == "i saw one cat and $1 or 1.5%")
