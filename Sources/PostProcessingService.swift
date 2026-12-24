@@ -668,10 +668,10 @@ Model: \(model)
             let content = try await runRawCompletion(systemPrompt: systemPrompt, userMessage: userMessage)
             let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.isEmpty { throw PostProcessingError.emptyOutput }
-            if TranscriptOutputSanitizer.echoesPrompt(output: trimmed, rawTranscript: selectedText, promptParts: [systemPrompt, userMessage]) {
-                return PostProcessingResult(transcript: selectedText.trimmingCharacters(in: .whitespacesAndNewlines), prompt: "", rejectedPromptEcho: true)
+            if TranscriptOutputSanitizer.echoesPrompt(output: trimmed, rawTranscript: transcript, promptParts: [systemPrompt, userMessage]) {
+                return PostProcessingResult(transcript: transcript.trimmingCharacters(in: .whitespacesAndNewlines), prompt: "", rejectedPromptEcho: true)
             }
-            return PostProcessingResult(transcript: TranscriptOutputSanitizer.commandModeTranscript(trimmed), prompt: promptForDisplay)
+            return PostProcessingResult(transcript: TranscriptOutputSanitizer.postProcessedTranscript(trimmed), prompt: promptForDisplay)
         }
 
         var payload: [String: Any] = [
@@ -1034,10 +1034,10 @@ Model: \(model)
             let content = try await runRawCompletion(systemPrompt: systemPrompt, userMessage: userMessage)
             let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.isEmpty { throw PostProcessingError.emptyOutput }
-            if TranscriptOutputSanitizer.echoesPrompt(output: trimmed, rawTranscript: selectedText, promptParts: [systemPrompt, userMessage]) {
-                return PostProcessingResult(transcript: selectedText.trimmingCharacters(in: .whitespacesAndNewlines), prompt: "", rejectedPromptEcho: true)
+            if TranscriptOutputSanitizer.echoesPrompt(output: trimmed, rawTranscript: transcript, promptParts: [systemPrompt, userMessage]) {
+                return PostProcessingResult(transcript: transcript.trimmingCharacters(in: .whitespacesAndNewlines), prompt: "", rejectedPromptEcho: true)
             }
-            return PostProcessingResult(transcript: TranscriptOutputSanitizer.commandModeTranscript(trimmed), prompt: promptForDisplay)
+            return PostProcessingResult(transcript: TranscriptOutputSanitizer.postProcessedTranscript(trimmed), prompt: promptForDisplay)
         }
 
         var payload: [String: Any] = [
