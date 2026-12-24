@@ -362,7 +362,7 @@ enum WhisperTextNormalizers {
         chunks: [SilenceAudioChunk],
         batchSize: Int = 4,
         maxContextChars: Int = 240,
-        transcribeChunk: @Sendable (SilenceAudioChunk, String) async throws -> String
+        transcribeChunk: @escaping @Sendable (SilenceAudioChunk, String) async throws -> String
     ) async throws -> [(SilenceAudioChunk, String)] {
         guard !chunks.isEmpty else { return [] }
         let b = batchSize <= 1 ? 1 : min(batchSize, chunks.count)

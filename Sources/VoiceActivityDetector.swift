@@ -1,6 +1,6 @@
 import Foundation
 
-struct SilenceAudioChunk: Equatable {
+struct SilenceAudioChunk: Equatable, Sendable {
     let startSeconds: Double
     let endSeconds: Double
     let pcm16Data: Data
