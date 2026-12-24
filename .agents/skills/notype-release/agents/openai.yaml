@@ -1,0 +1,4 @@
+interface:
+  display_name: "Notype Release"
+  short_description: "Prepare and publish Notype semver releases."
+  default_prompt: "Prepare a new Notype release."

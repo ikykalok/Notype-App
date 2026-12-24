@@ -1,0 +1,371 @@
+name: Notype Multi-Platform Release
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      version_override:
+        description: "Optional SemVer override (e.g., 1.0.1); defaults to VERSION file"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: notype-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Prepare Version & Notes
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      release_title: ${{ steps.meta.outputs.release_title }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve version and release title
+        id: meta
+        env:
+          VERSION_OVERRIDE: ${{ inputs.version_override }}
+        run: |
+          if [ -n "${VERSION_OVERRIDE:-}" ]; then
+            RAW="$VERSION_OVERRIDE"
+          elif [ -f VERSION ]; then
+            RAW="$(cat VERSION)"
+          else
+            RAW="1.0.0"
+          fi
+          VERSION="$(printf '%s' "$RAW" | tr -d '[:space:]' | sed 's/^[vV]//')"
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Invalid semantic version '$VERSION'. Expected X.Y.Z"
+            exit 1
+          fi
+          TAG="v${VERSION}"
+          RELEASE_TITLE="Notype v${VERSION}"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "release_title=$RELEASE_TITLE" >> "$GITHUB_OUTPUT"
+
+      - name: Extract structured release notes
+        run: |
+          python3 scripts/extract_release_notes.py \
+            --version "${{ steps.meta.outputs.version }}" \
+            --output "$RUNNER_TEMP/release-body.md"
+
+      - name: Upload release notes artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-notes-body
+          path: ${{ runner.temp }}/release-body.md
+          if-no-files-found: error
+
+  build-android:
+    name: Build Signed Android APK
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Configure Android SDK, NDK, and CMake
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          test -d "$SDK_ROOT" || { echo "::error::Android SDK root not found"; exit 1; }
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$SDKMANAGER" || { echo "::error::sdkmanager not found at $SDKMANAGER"; exit 1; }
+
+          set +o pipefail
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          set -o pipefail
+
+          "$SDKMANAGER" --install "platforms;android-35" "build-tools;35.0.0" "cmake;3.22.1" "ndk;27.2.12479018"
+
+          NDK_DIR="$SDK_ROOT/ndk/27.2.12479018"
+          if [ ! -d "$NDK_DIR" ]; then
+            NDK_DIR="$(find "$SDK_ROOT/ndk" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1)"
+          fi
+          test -n "$NDK_DIR" && test -d "$NDK_DIR" || { echo "::error::Verified Android NDK directory not found"; exit 1; }
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "Using NDK at $NDK_DIR"
+
+      - name: Setup Gradle 8.9
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: "8.9"
+          cache-provider: basic
+          cache-cleanup: always
+
+      - name: Validate and decode permanent release keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -z "${KEYSTORE_BASE64:-}" ] || [ -z "${KEYSTORE_PASSWORD:-}" ] || [ -z "${KEY_ALIAS:-}" ] || [ -z "${KEY_PASSWORD:-}" ]; then
+            echo "::error::Missing required Android signing secrets (KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD)."
+            exit 1
+          fi
+          KS_PATH="$RUNNER_TEMP/notype-release.jks"
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > "$KS_PATH"
+          test -s "$KS_PATH" || { echo "::error::Decoded keystore file is empty"; exit 1; }
+          keytool -list -keystore "$KS_PATH" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" > /dev/null
+          echo "KEYSTORE_FILE=$KS_PATH" >> "$GITHUB_ENV"
+
+      - name: Run Android unit tests
+        working-directory: android
+        env:
+          NOTYPE_VERSION_NAME: ${{ needs.prepare.outputs.version }}
+        run: gradle testDebugUnitTest --no-daemon --no-configuration-cache
+
+      - name: Build signed release APK
+        working-directory: android
+        env:
+          NOTYPE_VERSION_NAME: ${{ needs.prepare.outputs.version }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: gradle assembleRelease --no-daemon --no-configuration-cache
+
+      - name: Verify APK signature and stage deliverable
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          APK_PATH="$(find android/app/build/outputs/apk/release -maxdepth 1 -name '*.apk' ! -name '*unsigned*' | head -n 1)"
+          test -n "$APK_PATH" && test -s "$APK_PATH" || { echo "::error::Signed release APK missing"; exit 1; }
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK_PATH"
+          mkdir -p release-assets
+          cp "$APK_PATH" "release-assets/Notype-v${VERSION}.apk"
+
+      - name: Cleanup temporary keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/notype-release.jks"
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: notype-android
+          path: release-assets/Notype-v*.apk
+          if-no-files-found: error
+
+  build-windows:
+    name: Build Windows Executable
+    needs: prepare
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install -r Windows/requirements.txt
+          python -m pip install "pyinstaller>=6,<7"
+
+      - name: Run Windows compile check and unit tests
+        run: |
+          python -m compileall -q Windows
+          python -m unittest discover -s Windows -p "test_*.py"
+
+      - name: Package Windows executable
+        run: ./Windows/build.ps1
+
+      - name: Stage Windows deliverable
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+          Copy-Item -LiteralPath "Windows/dist/Notype-Windows.exe" -Destination "release-assets/Notype-v$($env:VERSION)-Windows.exe" -Force
+
+      - name: Upload Windows executable artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: notype-windows
+          path: release-assets/Notype-v*-Windows.exe
+          if-no-files-found: error
+
+  build-macos:
+    name: Build macOS DMG
+    needs: prepare
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Stamp Info.plist version
+        run: |
+          plutil -replace CFBundleShortVersionString -string "${{ needs.prepare.outputs.version }}" Info.plist
+          plutil -replace CFBundleVersion -string "${{ github.run_number }}" Info.plist
+          plutil -replace NotypeBuildTag -string "${{ needs.prepare.outputs.tag }}" Info.plist
+
+      - name: Run Swift typecheck, tests, and repo validation
+        run: make check
+
+      - name: Install DMG packaging tools
+        run: |
+          if brew tap | grep -qx 'aws/tap'; then
+            brew untap aws/tap
+          fi
+          brew install create-dmg fileicon
+
+      - name: Build universal macOS app and verify zero Homebrew dylibs
+        run: |
+          make ARCH=universal APP_NAME=Notype BUNDLE_ID=com.ikykalok.notype CODESIGN_IDENTITY="-"
+          BINARY="build/Notype.app/Contents/MacOS/Notype"
+          test -x "$BINARY" || { echo "::error::Built macOS binary missing"; exit 1; }
+          otool -L "$BINARY"
+          if otool -L "$BINARY" | grep -E '/opt/homebrew|/usr/local'; then
+            echo "::error::Binary links against non-system Homebrew/usr-local dylibs"
+            exit 1
+          fi
+
+      - name: Package and sign DMG
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          make dmg ARCH=universal APP_NAME=Notype BUNDLE_ID=com.ikykalok.notype CODESIGN_IDENTITY="-"
+          codesign --force --sign - "build/Notype.dmg"
+          mkdir -p release-assets
+          mv "build/Notype.dmg" "release-assets/Notype-v${VERSION}-macOS.dmg"
+
+      - name: Upload macOS DMG artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: notype-macos
+          path: release-assets/Notype-v*-macOS.dmg
+          if-no-files-found: error
+
+  build-linux:
+    name: Build Linux .deb
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install GTK4, audio, and Debian packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libgtk-4-dev libasound2-dev libdbus-1-dev dpkg-dev xz-utils
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - name: Run Rust unit tests
+        working-directory: linux
+        run: cargo test --locked --no-default-features
+
+      - name: Build release binary and Debian package
+        working-directory: linux
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          cargo build --locked --release
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          python3 packaging/deb.py
+          DEB_FILE="$(find dist -maxdepth 1 -name '*.deb' | head -n 1)"
+          test -n "$DEB_FILE" && test -s "$DEB_FILE" || { echo "::error::Linux .deb package missing"; exit 1; }
+          mkdir -p ../release-assets
+          cp "$DEB_FILE" "../release-assets/Notype-v${VERSION}-Linux.deb"
+
+      - name: Upload Linux .deb artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: notype-linux
+          path: release-assets/Notype-v*-Linux.deb
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [prepare, build-android, build-windows, build-macos, build-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: release-staging
+
+      - name: Collect release assets and generate SHA-256 checksums
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          mkdir -p final-assets
+          find release-staging -type f \( -name '*.apk' -o -name '*.exe' -o -name '*.dmg' -o -name '*.deb' \) -exec cp {} final-assets/ \;
+          ls -lh final-assets/
+          python3 scripts/extract_release_notes.py \
+            --version "$VERSION" \
+            --checksums-dir final-assets \
+            --output "$RUNNER_TEMP/final-release-body.md"
+
+      - name: Create or update GitHub Release idempotently
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          RELEASE_TITLE: ${{ needs.prepare.outputs.release_title }}
+        run: |
+          APK="final-assets/Notype-v${VERSION}.apk"
+          EXE="final-assets/Notype-v${VERSION}-Windows.exe"
+          DMG="final-assets/Notype-v${VERSION}-macOS.dmg"
+          DEB="final-assets/Notype-v${VERSION}-Linux.deb"
+          test -s "$APK" && test -s "$EXE" && test -s "$DMG" && test -s "$DEB"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" \
+              --title "$RELEASE_TITLE" \
+              --notes-file "$RUNNER_TEMP/final-release-body.md" \
+              --latest
+            gh release upload "$TAG" --clobber \
+              "${APK}#Notype v${VERSION}.apk" \
+              "${EXE}#Notype v${VERSION} Windows.exe" \
+              "${DMG}#Notype v${VERSION} macOS.dmg" \
+              "${DEB}#Notype v${VERSION} Linux.deb"
+          else
+            gh release create "$TAG" \
+              --target "$GITHUB_SHA" \
+              --title "$RELEASE_TITLE" \
+              --notes-file "$RUNNER_TEMP/final-release-body.md" \
+              --latest \
+              "${APK}#Notype v${VERSION}.apk" \
+              "${EXE}#Notype v${VERSION} Windows.exe" \
+              "${DMG}#Notype v${VERSION} macOS.dmg" \
+              "${DEB}#Notype v${VERSION} Linux.deb"
+          fi

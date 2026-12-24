@@ -1,0 +1,49 @@
+"""Synthetic tones and silence exercise background transcription."""
+
+from array import array
+import threading
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from ahead import AheadTranscriber
+from provider import ProviderError
+
+LOUD, SOFT, QUIET = (array("h", [level, -level] * 800).tobytes() for level in (6000, 300, 0))  # .1 s at 16 kHz
+
+
+class AheadTests(unittest.TestCase):
+    def ahead(self, chunks, transcribe):
+        recorder = SimpleNamespace(chunks=chunks, rate=16000, microphone=SimpleNamespace(capture=None))
+        with patch.object(threading.Thread, "start"), patch.object(threading.Thread, "join"):
+            ahead = AheadTranscriber(recorder, transcribe)
+            for _ in range(4):
+                ahead.step()
+            return ahead.finish()
+
+    def test_segments_cover_all_audio_once(self):
+        sent = []
+
+        def transcribe(audio, previous):
+            sent.append((audio[44:], previous))
+            return f"part {len(sent)}"
+        chunks = [LOUD] * 160 + [QUIET] * 8 + [LOUD] * 40
+        self.assertEqual(self.ahead(chunks, transcribe), "part 1 part 2")
+        self.assertEqual(b"".join(audio for audio, _ in sent), b"".join(chunks))
+        self.assertEqual([previous for _, previous in sent], ["", "part 1"])
+
+    def test_quiet_last_words_are_sent(self):
+        sent = []
+        self.ahead([LOUD] * 160 + [QUIET] * 8 + [SOFT] * 20, lambda audio, _: sent.append(audio) or "x")
+        self.assertEqual(len(sent), 2)
+
+    def test_short_or_failed_recordings_are_sent_whole(self):
+        self.assertIsNone(self.ahead([LOUD] * 50 + [QUIET] * 8, lambda *_: self.fail()))
+
+        def failing(*_):
+            raise ProviderError("synthetic")
+        self.assertIsNone(self.ahead([LOUD] * 160 + [QUIET] * 8, failing))
+
+
+if __name__ == "__main__":
+    unittest.main()

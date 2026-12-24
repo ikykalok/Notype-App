@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Uncropped Notype launcher artwork inset inside the 108dp adaptive icon canvas.
+  19% inset on each edge places the full 1:1 graphic inside a 62% (67dp) box,
+  comfortably inside Android's 66-72dp safe zone so neither the dashed border
+  nor the NOTYPE wordmark is ever clipped by circular or squircle masks.
+-->
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@drawable/ic_launcher_art"
+    android:insetLeft="19%"
+    android:insetTop="19%"
+    android:insetRight="19%"
+    android:insetBottom="19%" />

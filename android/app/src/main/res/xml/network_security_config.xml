@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Allow cleartext HTTP for local and LAN self-hosted providers (FreeLLMAPI on
+  127.0.0.1:31415 or PC LAN IP 192.168.x.x, Ollama, LM Studio, vLLM) while
+  OkHttp's ProviderUrlValidator strictly blocks cleartext HTTP to public hosts.
+  Android network_security_config does not support CIDR wildcards for LAN IPs,
+  so base-config permits local transport and app-level validation enforces HTTPS
+  for all non-local / non-RFC1918 addresses.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="true">localhost</domain>
+        <domain includeSubdomains="true">127.0.0.1</domain>
+        <domain includeSubdomains="true">10.0.2.2</domain>
+        <domain includeSubdomains="true">local</domain>
+    </domain-config>
+</network-security-config>

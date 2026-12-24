@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Notype</string>
+    <string name="ime_name">Notype Voice Keyboard</string>
+    <string name="ime_subtype_voice">Notype Voice</string>
+    <string name="process_text_label">Notype Edit</string>
+    <string name="audio_share_label">Transcribe with Notype</string>
+    <string name="tile_label">Notype Dictation</string>
+    <string name="accessibility_service_label">Notype Field Context &amp; Insertion</string>
+    <string name="accessibility_service_description">Optional: lets Notype read nearby text context for smarter spelling, detect selected text for Edit Mode, and insert into the field where dictation started. Never logs or uploads anything except to the provider you configure.</string>
+    <string name="notification_channel_name">Notype Dictation &amp; Overlay</string>
+    <string name="notification_channel_desc">Keeps the floating dictation mic and audio capture active when requested.</string>
+</resources>

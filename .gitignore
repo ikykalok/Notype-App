@@ -1,0 +1,42 @@
+build/
+.DS_Store
+*.swp
+.env
+.build
+__pycache__/
+*.pyc
+website/Notype.dmg
+website/Notype-Windows.exe
+website/notype-linux.deb
+
+# Keystore & signing secrets (NEVER commit!)
+*.jks
+*.keystore
+*.p12
+keystore-credentials.txt
+signing/
+notype-keystore-backup/
+
+# Android build artifacts
+android/.gradle/
+android/build/
+android/app/build/
+android/app/.cxx/
+android/local.properties
+android/.idea/
+android/*.iml
+android/app/*.iml
+
+# Desktop build artifacts
+Windows/dist/
+Windows/build/
+Windows/smoke-dist/
+linux/target/
+linux/dist/
+
+# Reference folders (external local copies only)
+openwhispr-main/
+whisper-flow-main/
+whisper.cpp-master/
+whisper-main/
+whisperX-main/

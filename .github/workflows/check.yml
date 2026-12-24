@@ -1,0 +1,52 @@
+name: Check
+
+on:
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Verify
+    runs-on: macos-15
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Run repository checks
+        run: make check
+
+      - name: Check changed files for whitespace errors
+        if: github.event_name == 'pull_request'
+        run: git diff --check "${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}"
+
+  windows:
+    name: Verify Windows client
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install Windows dependencies
+        run: python -m pip install -r Windows/requirements.txt pyinstaller
+      - name: Verify Windows code and tests
+        run: |
+          python -m compileall -q Windows
+          python -m unittest discover -s Windows -p 'test_*.py'
+      - name: Build the Windows executable
+        run: ./Windows/build.ps1
