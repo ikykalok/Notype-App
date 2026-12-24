@@ -13,7 +13,7 @@ struct WhisperFlowReadyInfo: Equatable {
 
 /// Deterministic incremental state machine for WhisperFlow Wire Protocol v1.
 /// Keeps committed segments and replaces only the active tail when `is_partial == true`.
-final class WhisperFlowStreamState {
+final class WhisperFlowStreamState: @unchecked Sendable {
     private let lock = NSLock()
     private var committed: [String] = []
     private var pendingPartial = ""
@@ -64,7 +64,7 @@ final class WhisperFlowStreamState {
 
 /// Native WhisperFlow Wire Protocol v1 client (`ws://host:8181/ws`, `GET /ready`,
 /// `POST /transcribe_pcm_chunk`) conforming to `RealtimeTranscriptFinalizing`.
-final class WhisperFlowStreamingService: NSObject, RealtimeTranscriptFinalizing {
+final class WhisperFlowStreamingService: NSObject, RealtimeTranscriptFinalizing, @unchecked Sendable {
     struct Configuration {
         let baseURL: String
         let apiKey: String
@@ -143,7 +143,7 @@ final class WhisperFlowStreamingService: NSObject, RealtimeTranscriptFinalizing 
             throw TranscriptionError.submissionFailed("WhisperFlow /ready returned HTTP \(code)")
         }
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw TranscriptionError.invalidResponse
+            throw TranscriptionError.submissionFailed("Invalid WhisperFlow /ready response")
         }
         return WhisperFlowReadyInfo(
             status: obj["status"] as? String ?? "ok",
@@ -252,20 +252,18 @@ final class WhisperFlowStreamingService: NSObject, RealtimeTranscriptFinalizing 
     }
 
     func commitAndAwaitFinal() async throws -> String {
-        lock.lock()
-        if isStopped {
-            let text = state.currentText()
-            let err = terminalError
-            lock.unlock()
-            if let err, text.isEmpty { throw err }
-            return text
+        let alreadyStopped: (stopped: Bool, text: String, err: Error?) = lock.withLock {
+            (isStopped, state.currentText(), terminalError)
         }
-        lock.unlock()
+        if alreadyStopped.stopped {
+            if let err = alreadyStopped.err, alreadyStopped.text.isEmpty { throw err }
+            return alreadyStopped.text
+        }
 
         return try await withCheckedThrowingContinuation { cont in
-            lock.lock()
-            stopContinuation = cont
-            lock.unlock()
+            lock.withLock {
+                stopContinuation = cont
+            }
 
             socketTask?.send(.string(#"{"type":"stop"}"#)) { [weak self] err in
                 if let err {
@@ -299,18 +297,19 @@ final class WhisperFlowStreamingService: NSObject, RealtimeTranscriptFinalizing 
                 if case .string(let raw) = message {
                     let updated = state.applyServerMessage(raw)
                     onPartialUpdate?(updated)
+                    let awaitingStop = lock.withLock { stopContinuation != nil }
                     if let data = raw.data(using: .utf8),
                        let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                        (obj["is_partial"] as? Bool) == false,
-                       stopContinuation != nil {
+                       awaitingStop {
                         completeStop(with: .success(updated))
                         return
                     }
                 }
             } catch {
-                lock.lock()
-                terminalError = error
-                lock.unlock()
+                lock.withLock {
+                    terminalError = error
+                }
                 let text = state.currentText()
                 if text.isEmpty {
                     completeStop(with: .failure(error))
