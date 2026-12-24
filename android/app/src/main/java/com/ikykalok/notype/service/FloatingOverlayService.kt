@@ -417,23 +417,6 @@ class FloatingOverlayService : Service() {
                 container.audioRecorder.onPcmChunk = { bytes -> session.sendPcm16k(bytes) }
             }
         }
-        return
-            }
-        }
-
-        val startRes = container.audioRecorder.start(autoEndpoint = locked && settings.autoEndpointEnabled)
-        if (startRes.isFailure) {
-            streamingSession?.cancel()
-            streamingSession = null
-            streamingJob?.cancel()
-            container.audioRecorder.onPcmChunk = null
-            container.audioRecorder.onSilenceEndpointReached = null
-            pillState = PillState.ERROR
-            pillMessage = startRes.exceptionOrNull()?.message ?: "Mic busy"
-            scheduleNotchDismiss(3000L)
-            return
-        }
-        pillState = if (locked) PillState.RECORDING_LOCKED else PillState.RECORDING_HOLD
     }
 
     private fun stopAndProcess() {

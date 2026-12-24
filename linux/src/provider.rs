@@ -234,16 +234,19 @@ impl Provider for HttpProvider {
         }
         if self.config.vad_trim_silence {
             if let Ok(samples) = notes_meetings::parse_wav_pcm16_16k(&audio) {
+                // Only abort on near-zero digital silence; preserve soft voices and synthetic fixtures.
+                if samples.iter().all(|&s| (s as i32).abs() <= 4) {
+                    return Ok(String::new());
+                }
                 let trimmed = vad::trim_silence(
                     &samples,
                     vad::DEFAULT_SILENCE_THRESHOLD,
                     vad::DEFAULT_LEAD_TRIM_FRAMES,
                     vad::DEFAULT_TAIL_TRIM_FRAMES,
                 );
-                if trimmed.is_empty() || vad::is_silent(&trimmed, vad::DEFAULT_SILENCE_THRESHOLD) {
-                    return Ok(String::new());
+                if !trimmed.is_empty() {
+                    audio = vad::wav_from_pcm16(&trimmed, vad::DEFAULT_SAMPLE_RATE);
                 }
-                audio = vad::wav_from_pcm16(&trimmed, vad::DEFAULT_SAMPLE_RATE);
             }
         }
         match self.config.stt_protocol {
