@@ -2996,7 +2996,16 @@ final class AppState: ObservableObject, @unchecked Sendable {
 
         if assistantModeEnabled {
             do {
-                let ctxSummary = assistantAttachContextEnabled ? (contextSummaryProvider != nil ? await contextSummaryProvider() : context.summaryForPostProcessing) : ""
+                let ctxSummary: String
+                if assistantAttachContextEnabled {
+                    if let provider = contextSummaryProvider {
+                        ctxSummary = await provider()
+                    } else {
+                        ctxSummary = context.summaryForPostProcessing
+                    }
+                } else {
+                    ctxSummary = ""
+                }
                 let res = try await postProcessingService.directAssistant(
                     spokenPrompt: trimmedRawTranscript,
                     selectedText: nil,

@@ -43,9 +43,15 @@ object SnippetsEngine {
         val patternParts = replacements.keys
             .sortedByDescending { it.length }
             .map { key ->
-                Regex.escape(key)
-                    .replace("i", "[iİ]")
-                    .replace("ı", "[ıI]")
+                buildString {
+                    for (ch in key) {
+                        when (ch) {
+                            'i' -> append("[iİ]")
+                            'ı' -> append("[ıI]")
+                            else -> append(Regex.escape(ch.toString()))
+                        }
+                    }
+                }
             }
 
         val matcher = Regex(
