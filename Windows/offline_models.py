@@ -32,63 +32,63 @@ OFFLINE_MODEL_CATALOG: tuple[OfflineModelSpec, ...] = (
     # Mobile / Ultra-Fast Tier
     OfflineModelSpec(
         "tiny.en-q5_1", "ggml-tiny.en-q5_1.bin", "Tiny English (Q5_1)", "Mobile", 31, 125,
-        False, False, False, "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en-q5_1.bin",
+        False, False, False, "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en-q5_1.bin?download=true",
         "Fastest offline dictation for English."
     ),
     OfflineModelSpec(
         "tiny-q5_1", "ggml-tiny-q5_1.bin", "Tiny Multilingual (Q5_1)", "Mobile", 32, 125,
-        True, True, False, "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny-q5_1.bin",
+        True, True, False, "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny-q5_1.bin?download=true",
         "Ultra-light 99-language offline model."
     ),
     OfflineModelSpec("tiny.en", "ggml-tiny.en.bin", "Tiny English", "Mobile", 75, 273, False, False, False,
-                     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en.bin"),
+                     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en.bin?download=true"),
     OfflineModelSpec("tiny", "ggml-tiny.bin", "Tiny Multilingual", "Mobile", 75, 273, True, True, False,
-                     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin"),
+                     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin?download=true"),
     OfflineModelSpec(
         "base.en-q5_1", "ggml-base.en-q5_1.bin", "Base English (Q5_1)", "Mobile", 57, 190,
-        False, False, False, "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en-q5_1.bin",
+        False, False, False, "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en-q5_1.bin?download=true",
         "Recommended daily-driver quantized English model."
     ),
     OfflineModelSpec("base-q5_1", "ggml-base-q5_1.bin", "Base Multilingual (Q5_1)", "Mobile", 57, 190, True, True, False,
-                     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin"),
+                     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin?download=true"),
     OfflineModelSpec("base.en", "ggml-base.en.bin", "Base English", "Mobile", 142, 388, False, False, False,
-                     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin"),
+                     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin?download=true"),
     OfflineModelSpec("base", "ggml-base.bin", "Base Multilingual", "Mobile", 142, 388, True, True, False,
-                     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin"),
+                     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin?download=true"),
     # Balanced Tier
     OfflineModelSpec("small.en-q5_1", "ggml-small.en-q5_1.bin", "Small English (Q5_1)", "Balanced", 190, 480, False, False, False,
-                     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en-q5_1.bin"),
+                     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en-q5_1.bin?download=true"),
     OfflineModelSpec("small-q5_1", "ggml-small-q5_1.bin", "Small Multilingual (Q5_1)", "Balanced", 190, 480, True, True, False,
-                     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin"),
+                     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin?download=true"),
     OfflineModelSpec(
         "small.en-tdrz", "ggml-small.en-tdrz.bin", "Small English TinyDiarize", "Balanced", 235, 650,
-        False, False, True, "https://huggingface.co/akashmjn/tinydiarize-whisper.cpp/resolve/main/ggml-small.en-tdrz.bin",
+        False, False, True, "https://huggingface.co/akashmjn/tinydiarize-whisper.cpp/resolve/main/ggml-small.en-tdrz.bin?download=true",
         "Enables 100% offline speaker turn segmentation."
     ),
     OfflineModelSpec("small", "ggml-small.bin", "Small Multilingual", "Balanced", 466, 852, True, True, False,
-                     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin"),
+                     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin?download=true"),
     # Pro Desktop Tier
     OfflineModelSpec("medium-q5_0", "ggml-medium-q5_0.bin", "Medium Multilingual (Q5_0)", "Pro", 539, 1200, True, True, False,
-                     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-medium-q5_0.bin"),
+                     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-medium-q5_0.bin?download=true"),
     OfflineModelSpec("medium", "ggml-medium.bin", "Medium Multilingual", "Pro", 1500, 2100, True, True, False,
-                     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-medium.bin"),
+                     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-medium.bin?download=true"),
     OfflineModelSpec(
         "large-v3-turbo-q5_0", "ggml-large-v3-turbo-q5_0.bin", "Large v3 Turbo (Q5_0)", "Pro", 574, 1300,
-        True, False, False, "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin",
+        True, False, False, "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin?download=true",
         "Ultra-fast large accuracy; routes translation through LLM."
     ),
     OfflineModelSpec(
         "large-v3-turbo", "ggml-large-v3-turbo.bin", "Large v3 Turbo", "Pro", 1600, 2200,
-        True, False, False, "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin"
+        True, False, False, "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin?download=true"
     ),
     OfflineModelSpec("large-v3-q5_0", "ggml-large-v3-q5_0.bin", "Large v3 (Q5_0)", "Pro", 1080, 1900, True, True, False,
-                     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-q5_0.bin"),
+                     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-q5_0.bin?download=true"),
     OfflineModelSpec("large-v3", "ggml-large-v3.bin", "Large v3 Full", "Pro", 2900, 3900, True, True, False,
-                     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3.bin"),
+                     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3.bin?download=true"),
     # Silero VAD
     OfflineModelSpec(
         "silero-vad-v6", "ggml-silero-v6.2.0.bin", "Silero VAD GGML (v6.2.0)", "VAD", 1, 25,
-        True, False, False, "https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v6.2.0.bin",
+        True, False, False, "https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v6.2.0.bin?download=true",
         "Sub-megabyte neural speech detector to eliminate silence hallucinations."
     ),
 )

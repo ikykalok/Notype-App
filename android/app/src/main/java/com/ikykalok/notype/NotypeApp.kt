@@ -44,7 +44,7 @@ class NotypeApp : Application() {
                 container.settingsRepository
                 container.keyStore
                 container.providerRepository.ensureSeeded()
-                container.offlineModelManager
+                container.offlineModelManager.ensureBundledVadExtracted(this@NotypeApp)
             }
         }
     }

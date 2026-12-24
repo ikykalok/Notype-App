@@ -236,9 +236,9 @@ fun HomeScreen(
                                         }
                                         if (dictationState == DictationUiState.IDLE) {
                                             tapLocked = false
-                                            viewModel.startDictation()
+                                            viewModel.startDictation(useLiveTestFallback = true)
                                             tryAwaitRelease()
-                                            if (!tapLocked && viewModel.dictationState.value == DictationUiState.RECORDING) {
+                                            if (!tapLocked) {
                                                 viewModel.stopDictation()
                                             }
                                         }
@@ -367,9 +367,13 @@ fun HomeScreen(
                 Text("System-Wide Dictation", style = MaterialTheme.typography.titleMedium)
 
                 QuickToggleRow(
-                    title = "Floating Overlay Mic",
-                    subtitle = if (status.hasOverlayPermission) "Draggable mic & top notch indicator in any app"
-                    else "Tap to grant Display Over Other Apps permission",
+                    title = "Smart Floating Mic",
+                    subtitle = when {
+                        !status.hasOverlayPermission -> "Tap to grant Display Over Other Apps permission"
+                        settings.overlayVisibilityMode == com.ikykalok.notype.data.OverlayVisibilityMode.AUTO_ON_TEXT_FOCUS ->
+                            "Auto-shows only when you tap a text box (WhatsApp, Gmail, Chrome)"
+                        else -> "Always visible floating mic & top notch indicator"
+                    },
                     checked = status.isOverlayRunning,
                     onCheckedChange = { enable ->
                         if (!status.hasMicPermission) {

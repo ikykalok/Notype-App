@@ -477,3 +477,81 @@ def summarize_context(image, nearby, key, base_url, model, custom_prompt=""):
             TEXT_ONLY_MODELS.add((base_url, model))
             raise ProviderError(f"{model} does not accept images. Choose a vision model in Providers.", 400) from None
         raise
+
+
+def detect_provider_candidates(api_key: str, custom_url: str = ""):
+    """Identifies likely provider presets from API key prefix or custom local URL."""
+    url = (custom_url or "").strip()
+    key = (api_key or "").strip()
+    if url:
+        low = url.lower()
+        if ":31415" in low:
+            return [("FreeLLMAPI", url, "openai", "", "auto:fast")]
+        if ":11434" in low:
+            return [("Ollama", url, "openai", "", "llama3.2")]
+        if ":1234" in low:
+            return [("LM Studio", url, "openai", "", "local-model")]
+        return [("Custom", url, "openai", "whisper-large-v3-turbo", "gpt-4o-mini")]
+    if key.startswith("gsk_"):
+        return [("Groq", "https://api.groq.com/openai/v1", "openai", "whisper-large-v3-turbo", "llama-3.3-70b-versatile")]
+    if key.startswith("sk-or-"):
+        return [("OpenRouter", "https://openrouter.ai/api/v1", "openai", "", "openai/gpt-4o-mini")]
+    if key.startswith("sk-ant-"):
+        return [("Anthropic", "https://api.anthropic.com/v1", "anthropic", "", "claude-sonnet-4-6")]
+    if key.startswith("AIza"):
+        return [("Gemini", "https://generativelanguage.googleapis.com/v1beta", "gemini", "", "gemini-2.5-flash")]
+    if key.startswith(("sk-proj-", "sk-")):
+        return [
+            ("OpenAI", "https://api.openai.com/v1", "openai", "whisper-1", "gpt-4o-mini"),
+            ("Together AI", "https://api.together.xyz/v1", "openai", "", "meta-llama/Llama-3.3-70B-Instruct-Turbo"),
+        ]
+    return [
+        ("Groq", "https://api.groq.com/openai/v1", "openai", "whisper-large-v3-turbo", "llama-3.3-70b-versatile"),
+        ("OpenAI", "https://api.openai.com/v1", "openai", "whisper-1", "gpt-4o-mini"),
+    ]
+
+
+def verify_and_autodetect(api_key: str, custom_url: str = "", timeout: float = 12.0) -> dict:
+    """Probes live `/models` endpoint to validate real vs fake keys and return active config."""
+    candidates = detect_provider_candidates(api_key, custom_url)
+    for name, base, proto, default_stt, default_llm in candidates:
+        if proto in ("anthropic", "gemini"):
+            return {
+                "ok": bool(api_key.strip()),
+                "provider": name,
+                "base_url": base,
+                "protocol": proto,
+                "stt_model": default_stt,
+                "llm_model": default_llm,
+                "message": f"{name} key detected." if api_key.strip() else "API key missing.",
+            }
+        probe = f"{base.rstrip('/')}/models" + ("?available=true" if ":31415" in base else "")
+        headers = {"User-Agent": "Notype-Windows/1.0.1", "Accept": "application/json"}
+        if api_key.strip():
+            headers["Authorization"] = f"Bearer {api_key.strip()}"
+        req = urllib.request.Request(probe, headers=headers, method="GET")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+                ids = [m.get("id", "") for m in data.get("data", []) if isinstance(m, dict) and m.get("id")]
+                return {
+                    "ok": True,
+                    "provider": name,
+                    "base_url": base,
+                    "protocol": proto,
+                    "stt_model": default_stt,
+                    "llm_model": ids[0] if ids and ":31415" in base else default_llm,
+                    "models": ids,
+                    "message": f"{name} verified ({len(ids)} models available).",
+                }
+        except urllib.error.HTTPError as exc:
+            if exc.code in (401, 403):
+                return {
+                    "ok": False,
+                    "provider": name,
+                    "base_url": base,
+                    "message": f"Invalid API key — rejected by {name} (HTTP {exc.code}).",
+                }
+        except Exception as exc:
+            last_err = str(exc)
+    return {"ok": False, "message": f"Could not reach provider ({locals().get('last_err', 'connection failed')})."}

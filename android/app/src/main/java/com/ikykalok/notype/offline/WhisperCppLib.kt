@@ -233,13 +233,31 @@ class OfflineWhisperEngine(
 
     private fun readWavToFloatArray(wavFile: File): FloatArray {
         val bytes = wavFile.readBytes()
-        val pcm = if (bytes.size > 44 && bytes.copyOfRange(0, 4).contentEquals("RIFF".toByteArray())) {
-            bytes.copyOfRange(44, bytes.size)
-        } else {
-            bytes
-        }
+        val pcm = extractPcm16Bytes(bytes)
         val shorts = VoiceActivityDetector.littleEndianBytesToShorts(pcm)
         return FloatArray(shorts.size) { idx -> shorts[idx] / 32768.0f }
+    }
+
+    private fun extractPcm16Bytes(bytes: ByteArray): ByteArray {
+        if (bytes.size < 12 || !bytes.copyOfRange(0, 4).contentEquals("RIFF".toByteArray())) {
+            return bytes
+        }
+        var offset = 12
+        while (offset + 8 <= bytes.size) {
+            val id = String(bytes, offset, 4, Charsets.US_ASCII)
+            val chunkSize = (bytes[offset + 4].toInt() and 0xFF) or
+                ((bytes[offset + 5].toInt() and 0xFF) shl 8) or
+                ((bytes[offset + 6].toInt() and 0xFF) shl 16) or
+                ((bytes[offset + 7].toInt() and 0xFF) shl 24)
+            val dataStart = offset + 8
+            if (id == "data" && chunkSize >= 0) {
+                val end = min(bytes.size, dataStart + chunkSize)
+                return bytes.copyOfRange(dataStart, end)
+            }
+            if (chunkSize < 0) break
+            offset = dataStart + chunkSize + (chunkSize and 1)
+        }
+        return if (bytes.size > 44) bytes.copyOfRange(44, bytes.size) else bytes
     }
 }
 

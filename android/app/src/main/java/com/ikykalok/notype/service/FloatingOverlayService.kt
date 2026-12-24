@@ -64,6 +64,7 @@ import com.ikykalok.notype.NotypeApp
 import com.ikykalok.notype.R
 import com.ikykalok.notype.data.DictationMode
 import com.ikykalok.notype.data.OverlayTriggerMode
+import com.ikykalok.notype.data.OverlayVisibilityMode
 import com.ikykalok.notype.data.ProviderProtocol
 import com.ikykalok.notype.data.SttEngineMode
 import com.ikykalok.notype.data.ThemePreference
@@ -99,6 +100,7 @@ class FloatingOverlayService : Service() {
     private var fabView: ComposeView? = null
     private var notchView: ComposeView? = null
     private var fabParams: WindowManager.LayoutParams? = null
+    private var typingFocused by mutableStateOf(NotypeAccessibilityService.isTypingFocused)
 
     private enum class PillState { IDLE, RECORDING_HOLD, RECORDING_LOCKED, PROCESSING, RESULT_PASTE_AGAIN, ERROR }
 
@@ -152,6 +154,14 @@ class FloatingOverlayService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        NotypeAccessibilityService.onTypingFocusChanged = { focused ->
+            serviceScope.launch {
+                typingFocused = focused
+                updateFabVisibility()
+            }
+        }
+        typingFocused = NotypeAccessibilityService.isTypingFocused
+        updateFabVisibility()
 
         when (intent?.action) {
             ACTION_TOGGLE_RECORDING -> toggleRecording()
@@ -165,6 +175,7 @@ class FloatingOverlayService : Service() {
 
     override fun onDestroy() {
         isRunning = false
+        NotypeAccessibilityService.onTypingFocusChanged = null
         container.settingsRepository.update { it.copy(floatingOverlayEnabled = false) }
         streamingSession?.cancel()
         streamingSession = null
@@ -185,6 +196,7 @@ class FloatingOverlayService : Service() {
     private fun attachOverlayViewsIfNeeded(): Boolean {
         if (fabView != null) return true
 
+        val dm = resources.displayMetrics
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -193,8 +205,8 @@ class FloatingOverlayService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = 32
-            y = 420
+            x = (dm.widthPixels - 180).coerceAtLeast(32)
+            y = (dm.heightPixels * 0.56f).toInt().coerceAtLeast(220)
         }
         fabParams = params
 
@@ -534,11 +546,23 @@ class FloatingOverlayService : Service() {
         }
     }
 
+    private fun updateFabVisibility() {
+        val fab = fabView ?: return
+        val settings = container.settingsRepository.current
+        val a11yActive = NotypeAccessibilityService.instance != null
+        val shouldShow = settings.overlayVisibilityMode == OverlayVisibilityMode.ALWAYS_VISIBLE ||
+            !a11yActive ||
+            typingFocused ||
+            pillState != PillState.IDLE
+        fab.visibility = if (shouldShow) android.view.View.VISIBLE else android.view.View.GONE
+    }
+
     private fun dismissNotch() {
         autoDismissJob?.cancel()
         if (pillState != PillState.RECORDING_HOLD && pillState != PillState.RECORDING_LOCKED && pillState != PillState.PROCESSING) {
             pillState = PillState.IDLE
             pillMessage = ""
+            updateFabVisibility()
         }
     }
 

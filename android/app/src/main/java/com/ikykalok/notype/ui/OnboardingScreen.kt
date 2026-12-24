@@ -1,5 +1,6 @@
 package com.ikykalok.notype.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,6 +23,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Notifications
@@ -54,11 +58,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import com.ikykalok.notype.data.ProviderPreset
 import com.ikykalok.notype.data.SttEngineMode
 import com.ikykalok.notype.ui.components.NotypeWaveformBars
 import com.ikykalok.notype.ui.theme.NotypeAmber
@@ -75,19 +79,21 @@ fun OnboardingScreen(
 ) {
     var step by remember { mutableIntStateOf(0) }
     val systemStatus by viewModel.systemStatus.collectAsState()
-    val testResult by viewModel.connectionTestResult.collectAsState()
-    val isTesting by viewModel.isTestingConnection.collectAsState()
+    val autoDetectResult by viewModel.autoDetectResult.collectAsState()
+    val isAutoDetecting by viewModel.isAutoDetecting.collectAsState()
     val dictationState by viewModel.dictationState.collectAsState()
     val recorderLevel by viewModel.recorderLevel.collectAsState()
     val fallbackLevel by viewModel.fallbackLevel.collectAsState()
     val settings by viewModel.settings.collectAsState()
+    val statusMsg by viewModel.homeStatusMessage.collectAsState()
+    val clipboard = LocalClipboardManager.current
 
-    var selectedPreset by remember { mutableStateOf(ProviderPreset.GROQ) }
-    var baseUrl by remember { mutableStateOf(ProviderPreset.GROQ.defaultBaseUrl) }
     var apiKey by remember { mutableStateOf("") }
+    var customBaseUrl by remember { mutableStateOf("") }
+    var showCustomUrl by remember { mutableStateOf(false) }
     var showKey by remember { mutableStateOf(false) }
     var testTranscript by remember { mutableStateOf("") }
-    val statusMsg by viewModel.homeStatusMessage.collectAsState()
+    var liveTapLocked by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -115,94 +121,91 @@ fun OnboardingScreen(
 
         when (step) {
             0 -> {
-                Text("1. Connect your AI provider", style = MaterialTheme.typography.headlineMedium)
+                Text("1. Paste your API key (or go Offline)", style = MaterialTheme.typography.headlineMedium)
                 Text(
-                    "There is no Notype server. Audio and text go straight from your phone to the provider you choose.",
+                    "Paste any Groq, OpenAI, OpenRouter, Gemini, Anthropic, or FreeLLMAPI key — Notype auto-detects and verifies it instantly. Zero Notype servers.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(ProviderPreset.GROQ, ProviderPreset.FREE_LLM_API, ProviderPreset.CUSTOM).forEach { preset ->
-                        val active = selectedPreset == preset
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface)
-                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
-                                .clickable {
-                                    selectedPreset = preset
-                                    baseUrl = preset.defaultBaseUrl
-                                    viewModel.clearConnectionTestState()
-                                }
-                                .padding(horizontal = 14.dp, vertical = 8.dp)
-                        ) {
-                            Text(
-                                text = preset.displayName,
-                                color = if (active) Color.White else MaterialTheme.colorScheme.onSurface,
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                        }
-                    }
-                }
-
-                Text(
-                    text = selectedPreset.helperHint,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                OutlinedTextField(
-                    value = baseUrl,
-                    onValueChange = { baseUrl = it },
-                    label = { Text("Base URL") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
                 OutlinedTextField(
                     value = apiKey,
-                    onValueChange = { apiKey = it },
-                    label = { Text(if (selectedPreset.requiresApiKey) "API Key" else "API Key (Optional)") },
+                    onValueChange = {
+                        apiKey = it
+                        viewModel.clearConnectionTestState()
+                    },
+                    label = { Text("API Key") },
+                    placeholder = { Text("gsk_... or sk-... or AIza...") },
                     singleLine = true,
                     visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
-                        IconButton(onClick = { showKey = !showKey }) {
-                            Icon(
-                                imageVector = if (showKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                contentDescription = "Toggle key visibility"
-                            )
+                        Row {
+                            IconButton(onClick = {
+                                clipboard.getText()?.text?.let { pasted ->
+                                    apiKey = pasted.trim()
+                                    viewModel.clearConnectionTestState()
+                                }
+                            }) {
+                                Icon(Icons.Default.ContentPaste, contentDescription = "Paste API key")
+                            }
+                            IconButton(onClick = { showKey = !showKey }) {
+                                Icon(
+                                    imageVector = if (showKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = "Toggle key visibility"
+                                )
+                            }
                         }
                     },
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                if (selectedPreset == ProviderPreset.FREE_LLM_API) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { showCustomUrl = !showCustomUrl }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
                     Text(
-                        text = "Tip: FreeLLMAPI is an LLM router — Notype will automatically use Android On-Device Speech for voice-to-text, or you can pair Groq Whisper in Settings.",
+                        "Using FreeLLMAPI, Ollama, or custom URL?",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Icon(
+                        imageVector = if (showCustomUrl) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
                     )
                 }
 
-                OutlinedButton(
-                    onClick = {
-                        viewModel.testAndFetchModels(baseUrl, apiKey, selectedPreset.id, showAllModels = false)
-                    },
-                    enabled = !isTesting && baseUrl.isNotBlank(),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    if (isTesting) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(8.dp))
+                AnimatedVisibility(visible = showCustomUrl) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = customBaseUrl,
+                            onValueChange = { customBaseUrl = it },
+                            label = { Text("Custom / Local Server URL (Optional)") },
+                            placeholder = { Text("http://127.0.0.1:31415/v1") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { customBaseUrl = "http://127.0.0.1:31415/v1" }) {
+                                Text("FreeLLMAPI")
+                            }
+                            OutlinedButton(onClick = { customBaseUrl = "http://127.0.0.1:11434/v1" }) {
+                                Text("Ollama")
+                            }
+                        }
                     }
-                    Text("Test Connection")
                 }
 
-                if (testResult != null) {
+                if (autoDetectResult != null) {
                     Text(
-                        text = testResult!!.message,
-                        color = if (testResult!!.success) MaterialTheme.colorScheme.primary else NotypeColors.Red,
+                        text = autoDetectResult!!.message,
+                        color = if (autoDetectResult!!.success) MaterialTheme.colorScheme.primary else NotypeColors.Red,
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium
                     )
@@ -210,42 +213,36 @@ fun OnboardingScreen(
 
                 Button(
                     onClick = {
-                        val isFreeLlm = selectedPreset == ProviderPreset.FREE_LLM_API
-                        viewModel.saveProvider(
-                            existingId = if (selectedPreset == ProviderPreset.CUSTOM) null else selectedPreset.id,
-                            name = selectedPreset.displayName,
-                            presetId = selectedPreset.id,
-                            baseUrl = baseUrl,
-                            apiKey = apiKey,
-                            sttModel = selectedPreset.defaultSttModel,
-                            llmModel = selectedPreset.defaultLlmModel,
-                            fallbackLlmModel = selectedPreset.defaultFallbackModel,
-                            supportsStt = selectedPreset.supportsStt,
-                            requiresApiKey = selectedPreset.requiresApiKey,
-                            activateAsStt = selectedPreset.supportsStt,
-                            activateAsLlm = true
-                        ) { saved ->
-                            if (isFreeLlm || !saved.supportsStt) {
-                                viewModel.updateSettings {
-                                    it.copy(
-                                        sttEngineMode = SttEngineMode.ANDROID_ON_DEVICE,
-                                        activeLlmProviderId = saved.id
-                                    )
-                                }
+                        viewModel.autoDetectAndConnect(apiKey, customBaseUrl) { res ->
+                            if (res.success) {
+                                step = 1
                             }
-                            step = 1
                         }
                     },
+                    enabled = !isAutoDetecting && (apiKey.isNotBlank() || customBaseUrl.isNotBlank()),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Save & Continue")
+                    if (isAutoDetecting) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Verifying...")
+                    } else {
+                        Text("Connect & Start")
+                    }
+                }
+
+                TextButton(
+                    onClick = { step = 1 },
+                    modifier = Modifier.align(Alignment.End)
+                ) {
+                    Text("Use Offline / Skip for now")
                 }
             }
 
             1 -> {
                 Text("2. Grant permissions", style = MaterialTheme.typography.headlineMedium)
                 Text(
-                    "Enable Microphone now. Overlay, Voice Keyboard, and Accessibility are optional depending on how you want to dictate across apps.",
+                    "Microphone is required. Enable Smart Floating Mic + Accessibility so the mic appears automatically whenever you tap a text box (like WhatsApp).",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -253,37 +250,37 @@ fun OnboardingScreen(
                 PermissionCard(
                     icon = Icons.Default.Mic,
                     title = "Microphone (Required)",
-                    subtitle = "Captures speech when you press or hold Notype.",
+                    subtitle = "Captures speech when you tap or hold Notype.",
                     granted = systemStatus.hasMicPermission,
                     onClick = onRequestMicPermission
                 )
                 PermissionCard(
                     icon = Icons.Default.Notifications,
                     title = "Notifications (Recommended)",
-                    subtitle = "Required by Android 13+ for the active floating mic indicator.",
+                    subtitle = "Required by Android 13+ for the floating mic pill.",
                     granted = systemStatus.hasNotificationPermission,
                     onClick = onRequestNotificationPermission
                 )
                 PermissionCard(
                     icon = Icons.Default.TouchApp,
-                    title = "Floating Overlay Mic",
-                    subtitle = "Dictate in WhatsApp, Gmail, or any app without switching keyboards.",
+                    title = "Smart Floating Mic (Display over apps)",
+                    subtitle = "Appears automatically when typing in WhatsApp, Gmail, or Chrome.",
                     granted = systemStatus.hasOverlayPermission,
                     onClick = onOpenOverlaySettings
                 )
                 PermissionCard(
-                    icon = Icons.Default.Keyboard,
-                    title = "Notype Voice Keyboard",
-                    subtitle = "Enable as an input method for instant Hold-to-Talk & Edit Mode.",
-                    granted = systemStatus.isImeEnabled,
-                    onClick = onOpenImeSettings
-                )
-                PermissionCard(
                     icon = Icons.Default.TouchApp,
-                    title = "Accessibility Context (Optional)",
-                    subtitle = "Lets the floating mic read nearby context and insert into the original field.",
+                    title = "Accessibility Typing Detection",
+                    subtitle = "Auto-shows the mic on text fields and types directly into apps.",
                     granted = systemStatus.isAccessibilityEnabled,
                     onClick = onOpenAccessibilitySettings
+                )
+                PermissionCard(
+                    icon = Icons.Default.Keyboard,
+                    title = "Notype Voice Keyboard (Optional)",
+                    subtitle = "Use Notype directly as a compact voice keyboard.",
+                    granted = systemStatus.isImeEnabled,
+                    onClick = onOpenImeSettings
                 )
 
                 Row(
@@ -295,7 +292,6 @@ fun OnboardingScreen(
                     }
                     Button(
                         onClick = { step = 2 },
-                        enabled = systemStatus.hasMicPermission,
                         modifier = Modifier.weight(1f)
                     ) {
                         Text("Continue")
@@ -306,7 +302,7 @@ fun OnboardingScreen(
             2 -> {
                 Text("3. Try it live", style = MaterialTheme.typography.headlineMedium)
                 Text(
-                    "Hold the button below, say a sentence with a few \"um\"s or a self-correction, and release.",
+                    "Hold to speak (or tap once to start and tap again to stop). Your words appear right below.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -321,13 +317,17 @@ fun OnboardingScreen(
                     value = testTranscript,
                     onValueChange = { testTranscript = it },
                     label = { Text("Live dictation output") },
-                    placeholder = { Text("Your cleaned text will land here...") },
+                    placeholder = { Text("Your text will appear here...") },
                     minLines = 4,
                     modifier = Modifier.fillMaxWidth()
                 )
 
                 if (!statusMsg.isNullOrBlank()) {
-                    Text(statusMsg!!, style = MaterialTheme.typography.bodySmall, color = NotypeColors.Red)
+                    Text(
+                        statusMsg!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (statusMsg!!.contains("On-Device", ignoreCase = true)) MaterialTheme.colorScheme.primary else NotypeColors.Red
+                    )
                 }
 
                 Box(
@@ -342,15 +342,30 @@ fun OnboardingScreen(
                                 DictationUiState.IDLE -> MaterialTheme.colorScheme.primary
                             }
                         )
-                        .pointerInput(dictationState) {
+                        .pointerInput(systemStatus.hasMicPermission, dictationState) {
                             detectTapGestures(
                                 onPress = {
+                                    if (!systemStatus.hasMicPermission) {
+                                        onRequestMicPermission()
+                                        return@detectTapGestures
+                                    }
                                     if (dictationState == DictationUiState.IDLE) {
-                                        viewModel.startDictation { out -> testTranscript = out }
+                                        val pressedAt = System.currentTimeMillis()
+                                        liveTapLocked = false
+                                        viewModel.startDictation(useLiveTestFallback = true) { out ->
+                                            testTranscript = out
+                                        }
                                         tryAwaitRelease()
-                                        if (viewModel.dictationState.value == DictationUiState.RECORDING) {
+                                        val heldMs = System.currentTimeMillis() - pressedAt
+                                        if (heldMs < 350L) {
+                                            liveTapLocked = true
+                                        } else {
+                                            liveTapLocked = false
                                             viewModel.stopDictation { out -> testTranscript = out }
                                         }
+                                    } else if (dictationState == DictationUiState.RECORDING) {
+                                        liveTapLocked = false
+                                        viewModel.stopDictation { out -> testTranscript = out }
                                     }
                                 }
                             )
@@ -372,10 +387,12 @@ fun OnboardingScreen(
                             maxBarHeight = 22.dp
                         )
                         Text(
-                            text = when (dictationState) {
-                                DictationUiState.RECORDING -> "Listening — Release to Clean"
-                                DictationUiState.PROCESSING -> "Cleaning..."
-                                DictationUiState.IDLE -> "Hold to Test"
+                            text = when {
+                                dictationState == DictationUiState.RECORDING && liveTapLocked -> "Listening — Tap to Stop"
+                                dictationState == DictationUiState.RECORDING -> "Listening — Release to Finish"
+                                dictationState == DictationUiState.PROCESSING -> "Transcribing..."
+                                !systemStatus.hasMicPermission -> "Tap to Grant Mic Permission"
+                                else -> "Hold or Tap to Test"
                             },
                             color = Color.White,
                             fontWeight = FontWeight.SemiBold
@@ -387,11 +404,11 @@ fun OnboardingScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    TextButton(onClick = { viewModel.completeOnboarding() }) {
-                        Text("Skip for now")
+                    TextButton(onClick = { testTranscript = "" }) {
+                        Text("Clear")
                     }
                     Button(onClick = { viewModel.completeOnboarding() }) {
-                        Text("Finish Setup")
+                        Text("Start Using Notype")
                     }
                 }
             }

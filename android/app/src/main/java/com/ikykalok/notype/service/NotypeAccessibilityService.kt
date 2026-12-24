@@ -5,9 +5,38 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import com.ikykalok.notype.pipeline.DictationContextSnapshot
+
+/**
+ * Pure state machine for debounced Wispr Flow-style typing-field detection.
+ */
+class TypingFocusDebouncer(
+    private val debounceHideMs: Long = 400L
+) {
+    var isTypingVisible: Boolean = false
+        private set
+    private var unfocusedSinceMs: Long? = null
+
+    fun evaluate(hasTypingSignal: Boolean, nowMs: Long): Boolean {
+        if (hasTypingSignal) {
+            unfocusedSinceMs = null
+            isTypingVisible = true
+            return true
+        }
+        if (!isTypingVisible) return false
+        val start = unfocusedSinceMs ?: nowMs.also { unfocusedSinceMs = it }
+        if (nowMs - start >= debounceHideMs) {
+            isTypingVisible = false
+            unfocusedSinceMs = null
+        }
+        return isTypingVisible
+    }
+}
 
 /**
  * Opt-in Accessibility Service enabling:
@@ -34,9 +63,13 @@ class NotypeAccessibilityService : AccessibilityService() {
         val selectedText: String?
     )
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var pendingHideRunnable: Runnable? = null
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        evaluateTypingFocus()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -45,6 +78,13 @@ class NotypeAccessibilityService : AccessibilityService() {
         if (!pkg.isNullOrBlank() && pkg != packageName) {
             lastExternalPackage = pkg
         }
+        when (event.eventType) {
+            AccessibilityEvent.TYPE_VIEW_FOCUSED,
+            AccessibilityEvent.TYPE_VIEW_CLICKED,
+            AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED,
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
+            AccessibilityEvent.TYPE_WINDOWS_CHANGED -> evaluateTypingFocus()
+        }
     }
 
     override fun onInterrupt() {
@@ -52,8 +92,50 @@ class NotypeAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        pendingHideRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingHideRunnable = null
+        isTypingFocused = false
+        onTypingFocusChanged?.invoke(false)
         if (instance === this) instance = null
         super.onDestroy()
+    }
+
+    private fun evaluateTypingFocus() {
+        val focusedNode = findFocusedEditableNode()
+        val focusedPkg = focusedNode?.packageName?.toString()
+        val editableInExternalApp = focusedNode != null && focusedPkg != packageName
+
+        val hasExternalImeWindow = runCatching {
+            val activePkg = rootInActiveWindow?.packageName?.toString()
+            if (activePkg == packageName) {
+                false
+            } else {
+                windows.any { win ->
+                    win.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD && win.isActive ||
+                        win.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD
+                }
+            }
+        }.getOrDefault(false)
+
+        val typingNow = editableInExternalApp || hasExternalImeWindow
+        if (typingNow) {
+            pendingHideRunnable?.let { mainHandler.removeCallbacks(it) }
+            pendingHideRunnable = null
+            if (!isTypingFocused) {
+                isTypingFocused = true
+                onTypingFocusChanged?.invoke(true)
+            }
+        } else {
+            if (isTypingFocused && pendingHideRunnable == null) {
+                val hideTask = Runnable {
+                    pendingHideRunnable = null
+                    isTypingFocused = false
+                    onTypingFocusChanged?.invoke(false)
+                }
+                pendingHideRunnable = hideTask
+                mainHandler.postDelayed(hideTask, 400L)
+            }
+        }
     }
 
     fun captureContextSnapshot(): DictationContextSnapshot {
@@ -219,5 +301,12 @@ class NotypeAccessibilityService : AccessibilityService() {
         @Volatile
         var lastExternalPackage: String? = null
             private set
+
+        @Volatile
+        var isTypingFocused: Boolean = false
+            private set
+
+        @Volatile
+        var onTypingFocusChanged: ((Boolean) -> Unit)? = null
     }
 }

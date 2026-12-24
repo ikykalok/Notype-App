@@ -329,11 +329,19 @@ enum class OverlayTriggerMode(val label: String) {
     HOLD_ONLY("Hold to Talk")
 }
 
+enum class OverlayVisibilityMode(val label: String) {
+    AUTO_ON_TEXT_FOCUS("Only when typing"),
+    ALWAYS_VISIBLE("Always on screen")
+}
+
 data class LanguageOption(val code: String, val name: String)
 
 object NotypeLanguages {
     val options: List<LanguageOption> = listOf(
         LanguageOption("", "Auto-detect"),
+        LanguageOption("en", "English"),
+        LanguageOption("hi", "Hindi"),
+        LanguageOption("hinglish", "Hinglish (Roman Hindi)"),
         LanguageOption("af", "Afrikaans"),
         LanguageOption("sq", "Albanian"),
         LanguageOption("am", "Amharic"),
@@ -470,6 +478,7 @@ data class AppSettings(
     val copyToClipboardFallback: Boolean = true,
     val floatingOverlayEnabled: Boolean = false,
     val overlayTriggerMode: OverlayTriggerMode = OverlayTriggerMode.HOLD_OR_TAP,
+    val overlayVisibilityMode: OverlayVisibilityMode = OverlayVisibilityMode.AUTO_ON_TEXT_FOCUS,
     val showNotchIndicator: Boolean = true,
     val vadTrimSilence: Boolean = true,
     val autoEndpointEnabled: Boolean = false,

@@ -36,6 +36,8 @@ import com.ikykalok.notype.data.SttEngineMode
 import com.ikykalok.notype.data.TypewriterDraftEntity
 import com.ikykalok.notype.data.VoiceProfileData
 import com.ikykalok.notype.data.VoiceSnippetEntity
+import com.ikykalok.notype.network.ApiAutoDetectResult
+import com.ikykalok.notype.network.ApiAutoDetector
 import com.ikykalok.notype.network.ConnectionTestResult
 import com.ikykalok.notype.network.ModelDiscoveryService
 import com.ikykalok.notype.network.WhisperFlowClient
@@ -115,6 +117,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _diagnosticsSummary = MutableStateFlow("")
     val diagnosticsSummary: StateFlow<String> = _diagnosticsSummary.asStateFlow()
+
+    private val _autoDetectResult = MutableStateFlow<ApiAutoDetectResult?>(null)
+    val autoDetectResult: StateFlow<ApiAutoDetectResult?> = _autoDetectResult.asStateFlow()
+
+    private val _isAutoDetecting = MutableStateFlow(false)
+    val isAutoDetecting: StateFlow<Boolean> = _isAutoDetecting.asStateFlow()
+
+    @Volatile
+    private var pendingStopAfterStart = false
 
     private val _systemStatus = MutableStateFlow(SystemStatusSnapshot())
     val systemStatus: StateFlow<SystemStatusSnapshot> = _systemStatus.asStateFlow()
@@ -310,13 +321,65 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearConnectionTestState() {
         _connectionTestResult.value = null
         _discoveredModels.value = null
+        _autoDetectResult.value = null
+    }
+
+    fun autoDetectAndConnect(
+        rawKey: String,
+        customUrl: String = "",
+        onConnected: (ApiAutoDetectResult) -> Unit = {}
+    ) {
+        if (_isAutoDetecting.value) return
+        _isAutoDetecting.value = true
+        _autoDetectResult.value = null
+        viewModelScope.launch {
+            val res = ApiAutoDetector.detectAndVerify(container.apiClient, rawKey, customUrl)
+            if (res.success) {
+                val saved = providerRepo.saveProvider(
+                    existingId = if (res.preset == ProviderPreset.CUSTOM) null else res.preset.id,
+                    name = res.preset.displayName,
+                    presetId = res.preset.id,
+                    baseUrl = res.baseUrl,
+                    apiKey = res.apiKey,
+                    sttModel = res.selectedSttModel,
+                    llmModel = res.selectedLlmModel,
+                    fallbackLlmModel = res.selectedFallbackLlmModel,
+                    supportsStt = res.supportsStt,
+                    requiresApiKey = res.preset.requiresApiKey,
+                    protocol = res.protocol
+                )
+                val hasDownloadedOffline = downloadedOfflineModels.value.any { it != "silero-vad-v6" }
+                settingsRepo.update { s ->
+                    if (saved.supportsStt) {
+                        s.copy(
+                            sttEngineMode = SttEngineMode.API_PROVIDER,
+                            activeSttProviderId = saved.id,
+                            activeLlmProviderId = if (res.supportsLlm) saved.id else s.activeLlmProviderId,
+                            splitProvidersEnabled = !res.supportsLlm
+                        )
+                    } else {
+                        s.copy(
+                            sttEngineMode = if (hasDownloadedOffline) SttEngineMode.OFFLINE_WHISPER_CPP else SttEngineMode.ANDROID_ON_DEVICE,
+                            activeLlmProviderId = saved.id,
+                            offlineHybridLlm = hasDownloadedOffline,
+                            splitProvidersEnabled = true
+                        )
+                    }
+                }
+                onConnected(res)
+            }
+            _autoDetectResult.value = res
+            _isAutoDetecting.value = false
+        }
     }
 
     fun startDictation(
         mode: DictationMode = _homeMode.value,
+        useLiveTestFallback: Boolean = false,
         onResult: (String) -> Unit = {}
     ) {
         if (_dictationState.value != DictationUiState.IDLE) return
+        pendingStopAfterStart = false
         val currentSettings = settingsRepo.current
         _homeStatusMessage.value = null
         _liveStreamingText.value = ""
@@ -335,38 +398,56 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         )
 
-        if (currentSettings.sttEngineMode == SttEngineMode.ANDROID_ON_DEVICE) {
-            _dictationState.value = DictationUiState.RECORDING
-            val started = System.currentTimeMillis()
-            onDeviceJob = viewModelScope.launch {
-                try {
-                    val spoken = container.speechFallback.listenOnce(currentSettings.transcriptionLanguage)
-                    _dictationState.value = DictationUiState.PROCESSING
-                    val res = container.dictationCoordinator.processDirectTranscript(
-                        rawTranscript = spoken,
-                        durationSeconds = (System.currentTimeMillis() - started) / 1000.0,
-                        snapshot = contextSnapshot,
-                        modeOverride = effectiveMode
-                    )
-                    handleDictationCompleted(res.finalText, res.warning, effectiveMode, onResult)
-                } catch (e: Exception) {
-                    _dictationState.value = DictationUiState.IDLE
-                    _homeStatusMessage.value = e.message ?: "Speech recognition failed."
-                }
-            }
-            return
-        }
-
-        streamingSession?.cancel()
-        streamingSession = null
-        streamingCollectJob?.cancel()
-        streamingCollectJob = null
-        container.audioRecorder.onPcmChunk = null
-        container.audioRecorder.onSilenceEndpointReached = null
-
         viewModelScope.launch {
             val sttProvider = providerRepo.getProvider(currentSettings.activeSttProviderId)
-            if (sttProvider?.protocol == ProviderProtocol.WHISPERFLOW_WS.name) {
+            val missingCloudKey = currentSettings.sttEngineMode == SttEngineMode.API_PROVIDER &&
+                (sttProvider == null || (sttProvider.requiresApiKey && container.keyStore.getApiKey(sttProvider.id).isBlank()))
+            val downloadedOffline = downloadedOfflineModels.value.firstOrNull { it != "silero-vad-v6" }
+            val useFallbackOnDevice = currentSettings.sttEngineMode == SttEngineMode.ANDROID_ON_DEVICE ||
+                (useLiveTestFallback && missingCloudKey && downloadedOffline == null)
+            val useFallbackOffline = useLiveTestFallback && missingCloudKey && downloadedOffline != null
+
+            if (useFallbackOnDevice) {
+                _dictationState.value = DictationUiState.RECORDING
+                val started = System.currentTimeMillis()
+                onDeviceJob = viewModelScope.launch {
+                    try {
+                        val spoken = container.speechFallback.listenOnce(currentSettings.transcriptionLanguage)
+                        _dictationState.value = DictationUiState.PROCESSING
+                        val res = container.dictationCoordinator.processDirectTranscript(
+                            rawTranscript = spoken,
+                            durationSeconds = (System.currentTimeMillis() - started) / 1000.0,
+                            snapshot = contextSnapshot,
+                            modeOverride = effectiveMode
+                        )
+                        val note = if (useLiveTestFallback && missingCloudKey) {
+                            "Using On-Device Speech — connect an API key or download Offline Whisper anytime."
+                        } else {
+                            res.warning
+                        }
+                        handleDictationCompleted(res.finalText, note, effectiveMode, onResult)
+                    } catch (e: Exception) {
+                        _dictationState.value = DictationUiState.IDLE
+                        _homeStatusMessage.value = e.message ?: "Speech recognition failed."
+                    }
+                }
+                return@launch
+            }
+
+            if (useFallbackOffline && downloadedOffline != null) {
+                settingsRepo.update { it.copy(sttEngineMode = SttEngineMode.OFFLINE_WHISPER_CPP, offlineModelId = downloadedOffline) }
+            }
+
+            streamingSession?.cancel()
+            streamingSession = null
+            streamingCollectJob?.cancel()
+            streamingCollectJob = null
+            container.audioRecorder.onPcmChunk = null
+            container.audioRecorder.onSilenceEndpointReached = null
+
+            if (sttProvider?.protocol == ProviderProtocol.WHISPERFLOW_WS.name &&
+                settingsRepo.current.sttEngineMode == SttEngineMode.API_PROVIDER
+            ) {
                 val session = container.whisperFlowClient.startSession(
                     rawUrl = sttProvider.baseUrl,
                     apiKey = container.keyStore.getApiKey(sttProvider.id),
@@ -398,6 +479,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
             _dictationState.value = DictationUiState.RECORDING
+            if (pendingStopAfterStart) {
+                pendingStopAfterStart = false
+                stopDictation(mode = effectiveMode, onResult = onResult)
+            }
         }
     }
 
@@ -420,12 +505,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         )
 
-        if (currentSettings.sttEngineMode == SttEngineMode.ANDROID_ON_DEVICE) {
+        if (currentSettings.sttEngineMode == SttEngineMode.ANDROID_ON_DEVICE || onDeviceJob?.isActive == true) {
             _dictationState.value = DictationUiState.PROCESSING
             container.speechFallback.stopListening()
             return
         }
-        if (_dictationState.value != DictationUiState.RECORDING) return
+        if (_dictationState.value != DictationUiState.RECORDING) {
+            pendingStopAfterStart = true
+            return
+        }
         _dictationState.value = DictationUiState.PROCESSING
 
         container.audioRecorder.onPcmChunk = null
@@ -859,18 +947,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Offline GGML Model Manager Actions
+    // Offline GGML Model Manager Actions (application-scoped so downloads never cancel on tab/screen change)
     fun downloadOfflineModel(spec: OfflineModelSpec) {
-        viewModelScope.launch {
+        container.appScope.launch {
             _offlineActionMessage.value = null
             runCatching {
                 container.offlineModelManager.downloadModel(spec)
             }.onSuccess {
                 settingsRepo.update { s ->
                     if (spec.tier == com.ikykalok.notype.offline.OfflineModelTier.VAD) s
-                    else s.copy(offlineModelId = spec.id)
+                    else s.copy(
+                        offlineModelId = spec.id,
+                        sttEngineMode = SttEngineMode.OFFLINE_WHISPER_CPP
+                    )
                 }
-                _offlineActionMessage.value = "Downloaded ${spec.title}"
+                _offlineActionMessage.value = "Downloaded & activated ${spec.title}"
             }.onFailure { err ->
                 _offlineActionMessage.value = err.message ?: "Model download failed."
             }

@@ -123,10 +123,15 @@ class DictationCoordinator(
             )
             val useSttTranslate = wantTranslation &&
                 strategy == WhisperTextNormalizers.TranslationStrategy.STT_TRANSLATE
+            val offlineLang = if (settings.transcriptionLanguage.equals("hinglish", ignoreCase = true)) {
+                "auto"
+            } else {
+                settings.transcriptionLanguage
+            }
             val out = engine.transcribeWavFile(
                 wavFile = audioFile,
                 modelIdOrFilename = settings.offlineModelId,
-                language = settings.transcriptionLanguage,
+                language = offlineLang,
                 translate = useSttTranslate,
                 tdrzEnable = settings.offlineTdrzEnabled,
                 vadConfig = if (settings.offlineVadEnabled) SileroVadConfig(threshold = settings.offlineVadThreshold) else null,
@@ -446,13 +451,15 @@ class DictationCoordinator(
         } else if (llmProvider != null) {
             val vocabTerms = VocabularyEngine.uniqueTerms(settings.customVocabulary)
             val contextStr = if (settings.contextAwareCleanup) snapshot.nearbyText else ""
+            val useHinglish = settings.romanScriptHindi ||
+                settings.transcriptionLanguage.equals("hinglish", ignoreCase = true)
             val systemPrompt = CleanupPromptBuilder.buildCleanupSystemPrompt(
                 customSystemPrompt = settings.customCleanupPrompt,
                 outputLanguage = settings.outputLanguage,
                 dictationLanguageName = NotypeLanguages.nameForCode(settings.transcriptionLanguage),
                 vocabularyTerms = vocabTerms,
                 smartFormatting = settings.smartFormatting,
-                romanScriptHindi = settings.romanScriptHindi
+                romanScriptHindi = useHinglish
             )
             val userMessage = CleanupPromptBuilder.buildCleanupUserMessage(
                 rawTranscript = vocabAppliedRaw,

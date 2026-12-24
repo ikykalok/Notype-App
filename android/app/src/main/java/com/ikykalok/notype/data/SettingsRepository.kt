@@ -39,6 +39,13 @@ class SettingsRepository(context: Context) {
             )
         }.getOrDefault(OverlayTriggerMode.HOLD_OR_TAP)
 
+        val overlayVisibility = runCatching {
+            OverlayVisibilityMode.valueOf(
+                prefs.getString(KEY_OVERLAY_VISIBILITY, OverlayVisibilityMode.AUTO_ON_TEXT_FOCUS.name)
+                    ?: OverlayVisibilityMode.AUTO_ON_TEXT_FOCUS.name
+            )
+        }.getOrDefault(OverlayVisibilityMode.AUTO_ON_TEXT_FOCUS)
+
         val theme = runCatching {
             ThemePreference.valueOf(
                 prefs.getString(KEY_THEME, ThemePreference.SYSTEM.name)
@@ -63,6 +70,7 @@ class SettingsRepository(context: Context) {
             copyToClipboardFallback = prefs.getBoolean(KEY_CLIPBOARD_FALLBACK, true),
             floatingOverlayEnabled = prefs.getBoolean(KEY_FLOATING_OVERLAY, false),
             overlayTriggerMode = overlayTrigger,
+            overlayVisibilityMode = overlayVisibility,
             showNotchIndicator = prefs.getBoolean(KEY_NOTCH_INDICATOR, true),
             vadTrimSilence = prefs.getBoolean(KEY_VAD_TRIM_SILENCE, true),
             autoEndpointEnabled = prefs.getBoolean(KEY_AUTO_ENDPOINT, false),
@@ -109,6 +117,7 @@ class SettingsRepository(context: Context) {
             .putBoolean(KEY_CLIPBOARD_FALLBACK, s.copyToClipboardFallback)
             .putBoolean(KEY_FLOATING_OVERLAY, s.floatingOverlayEnabled)
             .putString(KEY_OVERLAY_TRIGGER, s.overlayTriggerMode.name)
+            .putString(KEY_OVERLAY_VISIBILITY, s.overlayVisibilityMode.name)
             .putBoolean(KEY_NOTCH_INDICATOR, s.showNotchIndicator)
             .putBoolean(KEY_VAD_TRIM_SILENCE, s.vadTrimSilence)
             .putBoolean(KEY_AUTO_ENDPOINT, s.autoEndpointEnabled)
@@ -153,6 +162,7 @@ class SettingsRepository(context: Context) {
         private const val KEY_CLIPBOARD_FALLBACK = "copy_to_clipboard_fallback"
         private const val KEY_FLOATING_OVERLAY = "floating_overlay_enabled"
         private const val KEY_OVERLAY_TRIGGER = "overlay_trigger_mode"
+        private const val KEY_OVERLAY_VISIBILITY = "overlay_visibility_mode"
         private const val KEY_NOTCH_INDICATOR = "show_notch_indicator"
         private const val KEY_VAD_TRIM_SILENCE = "vad_trim_silence"
         private const val KEY_AUTO_ENDPOINT = "auto_endpoint_enabled"

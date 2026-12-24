@@ -213,7 +213,7 @@ class OpenAiCompatibleClient(
             throw ProviderApiException("No speech-to-text model configured.")
         }
 
-        val responseFormat = responseFormatForModel(cleanModel)
+        val primaryFormat = responseFormatForModel(cleanModel)
         val mimeType = when {
             audioFile.name.endsWith(".wav", ignoreCase = true) -> "audio/wav"
             audioFile.name.endsWith(".m4a", ignoreCase = true) -> "audio/mp4"
@@ -221,35 +221,44 @@ class OpenAiCompatibleClient(
             else -> "audio/wav"
         }.toMediaType()
 
-        val multipartBuilder = MultipartBody.Builder()
-            .setType(MultipartBody.FORM)
-            .addFormDataPart("model", cleanModel)
-            .addFormDataPart("response_format", responseFormat)
+        fun buildMultipart(format: String): MultipartBody {
+            val multipartBuilder = MultipartBody.Builder()
+                .setType(MultipartBody.FORM)
+                .addFormDataPart("model", cleanModel)
+                .addFormDataPart("response_format", format)
 
-        val cleanLang = language.trim().lowercase()
-        if (cleanLang.isNotEmpty()) {
-            multipartBuilder.addFormDataPart("language", cleanLang)
+            val cleanLang = normalizeCloudWhisperLanguage(language)
+            if (!cleanLang.isNullOrEmpty()) {
+                multipartBuilder.addFormDataPart("language", cleanLang)
+            }
+            val effectiveHint = if (language.trim().equals("hinglish", ignoreCase = true) && promptHint.isBlank()) {
+                "Transcribe Hindi and English speech cleanly."
+            } else {
+                promptHint.trim()
+            }
+            if (effectiveHint.isNotEmpty()) {
+                multipartBuilder.addFormDataPart("prompt", effectiveHint)
+            }
+            multipartBuilder.addFormDataPart(
+                "file",
+                audioFile.name.ifBlank { "audio.wav" },
+                audioFile.asRequestBody(mimeType)
+            )
+            return multipartBuilder.build()
         }
-        val cleanHint = promptHint.trim()
-        if (cleanHint.isNotEmpty()) {
-            multipartBuilder.addFormDataPart("prompt", cleanHint)
-        }
-        multipartBuilder.addFormDataPart(
-            "file",
-            audioFile.name,
-            audioFile.asRequestBody(mimeType)
-        )
 
-        val url = "${validation.normalizedUrl}/audio/transcriptions"
-        val requestBuilder = Request.Builder()
-            .url(url)
-            .post(multipartBuilder.build())
-            .header("User-Agent", USER_AGENT)
-            .header("Accept", "application/json")
-
-        val cleanKey = apiKey.trim()
-        if (cleanKey.isNotEmpty()) {
-            requestBuilder.header("Authorization", "Bearer $cleanKey")
+        fun buildReq(format: String): Request {
+            val url = "${validation.normalizedUrl}/audio/transcriptions"
+            val requestBuilder = Request.Builder()
+                .url(url)
+                .post(buildMultipart(format))
+                .header("User-Agent", USER_AGENT)
+                .header("Accept", "application/json")
+            val cleanKey = apiKey.trim()
+            if (cleanKey.isNotEmpty()) {
+                requestBuilder.header("Authorization", "Bearer $cleanKey")
+            }
+            return requestBuilder.build()
         }
 
         val timedClient = client.newBuilder()
@@ -258,7 +267,15 @@ class OpenAiCompatibleClient(
             .writeTimeout(timeoutSeconds.toLong(), TimeUnit.SECONDS)
             .build()
 
-        executeCall(timedClient, requestBuilder.build(), "Speech transcription", validation.normalizedUrl, cleanModel)
+        try {
+            executeCall(timedClient, buildReq(primaryFormat), "Speech transcription", validation.normalizedUrl, cleanModel)
+        } catch (e: ProviderApiException) {
+            if (primaryFormat == "verbose_json" && (e.statusCode == 400 || e.statusCode == 422)) {
+                executeCall(timedClient, buildReq("json"), "Speech transcription", validation.normalizedUrl, cleanModel)
+            } else {
+                throw e
+            }
+        }
     }
 
     suspend fun chatCompletion(
@@ -449,6 +466,19 @@ class OpenAiCompatibleClient(
 
         fun responseFormatForModel(model: String): String {
             return if (model.trim().lowercase() in VERBOSE_JSON_MODELS) "verbose_json" else "json"
+        }
+
+        /**
+         * Sanitizes language codes before sending to OpenAI/Groq Whisper `/audio/transcriptions`.
+         * Never passes literal `"auto"` or `"hinglish"` (which cause HTTP 400 on cloud Whisper APIs).
+         */
+        fun normalizeCloudWhisperLanguage(raw: String): String? {
+            val clean = raw.trim().lowercase()
+            if (clean.isEmpty() || clean == "auto" || clean == "auto-detect" || clean == "hinglish") {
+                return null
+            }
+            val primary = clean.substringBefore("-").substringBefore("_")
+            return primary.takeIf { it.length in 2..3 && it.all { ch -> ch.isLetter() } }
         }
 
         private fun isGptOssOrQwenModel(model: String): Boolean {

@@ -4,6 +4,15 @@ All notable changes to Notype are documented here. This project follows [Semanti
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-24
+
+### Fixed & Improved
+
+- Fixed Hugging Face CDN SSL redirects, download timeouts, and lifecycle cancellation in the in-app offline GGML model downloader; bundled `ggml-silero-v6.2.0.bin` into Android assets.
+- Added single-box API key auto-detection and live auth verification (Groq, OpenAI, OpenRouter, Anthropic, Gemini, FreeLLMAPI), plus Whisper language/format fallbacks.
+- Implemented Wispr Flow-style Smart Floating Mic auto-showing on external text field / IME focus and auto-hiding when typing stops.
+- Fixed Onboarding "Try it live" race condition, added Hinglish & 99+ language quick chips, and simplified Settings into 4 clean groups.
+
 ## [1.0.0] - 2026-12-24
 
 ### Added

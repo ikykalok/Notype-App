@@ -10,6 +10,16 @@ on:
         description: "Optional SemVer override (e.g., 1.0.1); defaults to VERSION file"
         required: false
         type: string
+      build_macos:
+        description: "Also build macOS Universal DMG (manual opt-in)"
+        required: false
+        default: false
+        type: boolean
+      build_linux:
+        description: "Also build Linux .deb (manual opt-in)"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -43,7 +53,7 @@ jobs:
           elif [ -f VERSION ]; then
             RAW="$(cat VERSION)"
           else
-            RAW="1.0.0"
+            RAW="1.0.1"
           fi
           VERSION="$(printf '%s' "$RAW" | tr -d '[:space:]' | sed 's/^[vV]//')"
           if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -150,12 +160,15 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: gradle assembleRelease --no-daemon --no-configuration-cache
 
-      - name: Verify APK signature and stage deliverable
+      - name: Verify native libraries, Silero VAD asset, and APK signature
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           APK_PATH="$(find android/app/build/outputs/apk/release -maxdepth 1 -name '*.apk' ! -name '*unsigned*' | head -n 1)"
           test -n "$APK_PATH" && test -s "$APK_PATH" || { echo "::error::Signed release APK missing"; exit 1; }
+          echo "Checking native whisper.cpp libraries and bundled Silero VAD inside $APK_PATH..."
+          unzip -l "$APK_PATH" | grep -E "lib/arm64-v8a/libnotype_whisper\.so" || { echo "::error::Missing arm64-v8a libnotype_whisper.so in APK"; exit 1; }
+          unzip -l "$APK_PATH" | grep -E "assets/models/ggml-silero-v6\.2\.0\.bin" || { echo "::error::Missing bundled Silero VAD model in APK"; exit 1; }
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK_PATH"
           mkdir -p release-assets
           cp "$APK_PATH" "release-assets/Notype-v${VERSION}.apk"
@@ -211,6 +224,7 @@ jobs:
 
   build-macos:
     name: Build macOS DMG
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_macos }}
     needs: prepare
     runs-on: macos-15-intel
     timeout-minutes: 30
@@ -266,6 +280,7 @@ jobs:
 
   build-linux:
     name: Build Linux .deb
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_linux }}
     needs: prepare
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -309,6 +324,7 @@ jobs:
 
   publish-release:
     name: Publish GitHub Release
+    if: ${{ always() && needs.prepare.result == 'success' && needs.build-android.result == 'success' && needs.build-windows.result == 'success' && (needs.build-macos.result == 'success' || needs.build-macos.result == 'skipped') && (needs.build-linux.result == 'success' || needs.build-linux.result == 'skipped') }}
     needs: [prepare, build-android, build-windows, build-macos, build-linux]
     runs-on: ubuntu-latest
     steps:
@@ -342,30 +358,28 @@ jobs:
           TAG: ${{ needs.prepare.outputs.tag }}
           RELEASE_TITLE: ${{ needs.prepare.outputs.release_title }}
         run: |
+          ASSETS=()
           APK="final-assets/Notype-v${VERSION}.apk"
           EXE="final-assets/Notype-v${VERSION}-Windows.exe"
           DMG="final-assets/Notype-v${VERSION}-macOS.dmg"
           DEB="final-assets/Notype-v${VERSION}-Linux.deb"
-          test -s "$APK" && test -s "$EXE" && test -s "$DMG" && test -s "$DEB"
+
+          test -s "$APK" && ASSETS+=("${APK}#Notype v${VERSION}.apk")
+          test -s "$EXE" && ASSETS+=("${EXE}#Notype v${VERSION} Windows.exe")
+          if [ -s "$DMG" ]; then ASSETS+=("${DMG}#Notype v${VERSION} macOS.dmg"); fi
+          if [ -s "$DEB" ]; then ASSETS+=("${DEB}#Notype v${VERSION} Linux.deb"); fi
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release edit "$TAG" \
               --title "$RELEASE_TITLE" \
               --notes-file "$RUNNER_TEMP/final-release-body.md" \
               --latest
-            gh release upload "$TAG" --clobber \
-              "${APK}#Notype v${VERSION}.apk" \
-              "${EXE}#Notype v${VERSION} Windows.exe" \
-              "${DMG}#Notype v${VERSION} macOS.dmg" \
-              "${DEB}#Notype v${VERSION} Linux.deb"
+            gh release upload "$TAG" --clobber "${ASSETS[@]}"
           else
             gh release create "$TAG" \
               --target "$GITHUB_SHA" \
               --title "$RELEASE_TITLE" \
               --notes-file "$RUNNER_TEMP/final-release-body.md" \
               --latest \
-              "${APK}#Notype v${VERSION}.apk" \
-              "${EXE}#Notype v${VERSION} Windows.exe" \
-              "${DMG}#Notype v${VERSION} macOS.dmg" \
-              "${DEB}#Notype v${VERSION} Linux.deb"
+              "${ASSETS[@]}"
           fi
