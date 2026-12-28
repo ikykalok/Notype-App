@@ -55,7 +55,7 @@ target_compile_definitions(
 )
 
 if (NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
-    target_compile_options(notype_whisper PRIVATE -O3 -fvisibility=hidden -ffunction-sections -fdata-sections)
+    target_compile_options(notype_whisper PRIVATE -O3 -DNDEBUG -fvisibility=hidden -ffunction-sections -fdata-sections)
     target_link_options(notype_whisper PRIVATE -Wl,--gc-sections)
 endif()
 

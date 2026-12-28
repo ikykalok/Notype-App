@@ -12,7 +12,7 @@ import struct
 SAMPLE_RATE = 16000
 WINDOW_MS = 10
 SILENCE_RATIO = 0.02
-KEEP_LEAD_MS = 50
+KEEP_LEAD_MS = 200
 KEEP_TRAIL_MS = 370
 DEFAULT_SILENCE_THRESHOLD = 500  # int16 amplitude floor matching WhisperFlow WF_SILENCE_THRESHOLD
 DEFAULT_PAUSE_MS = 600           # trailing silence ms matching WhisperFlow WF_SILENCE_MS
@@ -104,6 +104,37 @@ def trim_silence(
     start_idx = max(0, first * window_size - lead_samples)
     end_idx = min(len(samples), (last + 1) * window_size + trail_samples)
     return samples[start_idx:end_idx].tobytes()
+
+
+def normalize_pcm16_soft_limiter(
+    pcm_bytes: bytes,
+    target_peak: int = 24576,
+    min_peak_to_boost: int = 350,
+    max_gain: float = 8.0,
+) -> bytes:
+    """Gently boost quiet PCM16 audio toward target_peak with a soft-knee limiter."""
+    samples = pcm16_samples(pcm_bytes)
+    if not samples:
+        return b""
+    peak = max(abs(s) for s in samples)
+    if peak < min_peak_to_boost or peak >= target_peak:
+        return samples.tobytes()
+    gain = min(max_gain, max(1.0, target_peak / float(peak)))
+    if gain <= 1.05:
+        return samples.tobytes()
+    soft_threshold = 29491.0
+    headroom = 32767.0 - soft_threshold
+    out = array("h")
+    for s in samples:
+        scaled = s * gain
+        if abs(scaled) <= soft_threshold:
+            limited = scaled
+        else:
+            sign = 1.0 if scaled >= 0.0 else -1.0
+            excess = abs(scaled) - soft_threshold
+            limited = sign * (soft_threshold + headroom * (excess / (excess + headroom)))
+        out.append(max(-32768, min(32767, round(limited))))
+    return out.tobytes()
 
 
 def resample_pcm16(pcm_bytes: bytes, src_rate: int, dst_rate: int = SAMPLE_RATE) -> bytes:

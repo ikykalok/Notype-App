@@ -8,6 +8,9 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.AutomaticGainControl
+import android.media.audiofx.NoiseSuppressor
 import android.os.Build
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -45,6 +48,9 @@ class WavAudioRecorder(private val context: Context) {
     private var activeFile: File? = null
     private var startTimeMillis: Long = 0L
     private var didEnableBluetoothRouting = false
+    private var noiseSuppressor: NoiseSuppressor? = null
+    private var automaticGainControl: AutomaticGainControl? = null
+    private var acousticEchoCanceler: AcousticEchoCanceler? = null
 
     @Volatile
     var onMaxDurationReached: (() -> Unit)? = null
@@ -74,30 +80,11 @@ class WavAudioRecorder(private val context: Context) {
             return Result.failure(IllegalStateException("Audio input format unsupported on this device."))
         }
 
-        val bufferSize = maxOf(minBuf * 2, SAMPLE_RATE * 2 / 5) // >= 200ms buffer
-        val source = MediaRecorder.AudioSource.VOICE_RECOGNITION
+        val bufferSize = maxOf(minBuf * 2, SAMPLE_RATE * 2 / 4) // >= 250ms buffer to avoid first-syllable drops
+        val recorder = createBestAudioRecord(bufferSize)
+            ?: return Result.failure(IllegalStateException("Could not initialize microphone recorder."))
 
-        val recorder = try {
-            AudioRecord.Builder()
-                .setAudioSource(source)
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(SAMPLE_RATE)
-                        .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
-                        .build()
-                )
-                .setBufferSizeInBytes(bufferSize)
-                .build()
-        } catch (e: Exception) {
-            return Result.failure(IllegalStateException("Could not create microphone recorder: ${e.message ?: "hardware busy"}"))
-        }
-
-        if (recorder.state != AudioRecord.STATE_INITIALIZED) {
-            recorder.release()
-            return Result.failure(IllegalStateException("Could not initialize microphone recorder."))
-        }
-
+        attachAudioEffects(recorder.audioSessionId)
         configureBluetoothMicRoutingIfConnected(recorder)
 
         val outDir = File(context.cacheDir, "recordings").apply { mkdirs() }
@@ -142,6 +129,7 @@ class WavAudioRecorder(private val context: Context) {
         }
         recordingJob?.join()
         recordingJob = null
+        releaseAudioEffects()
         runCatching { recorder?.release() }
         releaseBluetoothRouting()
         endpointDetector = null
@@ -162,9 +150,8 @@ class WavAudioRecorder(private val context: Context) {
                 file.delete()
                 return null
             }
-            if (trimmed.size < samples.size) {
-                file.writeBytes(VoiceActivityDetector.wavFromPcm16(trimmed, SAMPLE_RATE))
-            }
+            val normalized = VoiceActivityDetector.normalizePeakWithSoftLimiter(trimmed)
+            file.writeBytes(VoiceActivityDetector.wavFromPcm16(normalized, SAMPLE_RATE))
         }
         return RecordedAudio(file = file, durationSeconds = durationSec)
     }
@@ -177,10 +164,71 @@ class WavAudioRecorder(private val context: Context) {
         runCatching { recorder?.stop() }
         recordingJob?.cancel()
         recordingJob = null
+        releaseAudioEffects()
         runCatching { recorder?.release() }
         releaseBluetoothRouting()
         activeFile?.delete()
         activeFile = null
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun createBestAudioRecord(bufferSize: Int): AudioRecord? {
+        val sources = intArrayOf(
+            MediaRecorder.AudioSource.VOICE_RECOGNITION,
+            MediaRecorder.AudioSource.MIC
+        )
+        for (source in sources) {
+            val candidate = try {
+                AudioRecord.Builder()
+                    .setAudioSource(source)
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(SAMPLE_RATE)
+                            .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(bufferSize)
+                    .build()
+            } catch (_: Exception) {
+                null
+            }
+            if (candidate != null) {
+                if (candidate.state == AudioRecord.STATE_INITIALIZED) {
+                    return candidate
+                }
+                runCatching { candidate.release() }
+            }
+        }
+        return null
+    }
+
+    private fun attachAudioEffects(audioSessionId: Int) {
+        releaseAudioEffects()
+        runCatching {
+            if (NoiseSuppressor.isAvailable()) {
+                noiseSuppressor = NoiseSuppressor.create(audioSessionId)?.apply { enabled = true }
+            }
+        }
+        runCatching {
+            if (AutomaticGainControl.isAvailable()) {
+                automaticGainControl = AutomaticGainControl.create(audioSessionId)?.apply { enabled = true }
+            }
+        }
+        runCatching {
+            if (AcousticEchoCanceler.isAvailable()) {
+                acousticEchoCanceler = AcousticEchoCanceler.create(audioSessionId)?.apply { enabled = true }
+            }
+        }
+    }
+
+    private fun releaseAudioEffects() {
+        runCatching { noiseSuppressor?.release() }
+        runCatching { automaticGainControl?.release() }
+        runCatching { acousticEchoCanceler?.release() }
+        noiseSuppressor = null
+        automaticGainControl = null
+        acousticEchoCanceler = null
     }
 
     private suspend fun writePcmStreamToWav(

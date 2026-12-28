@@ -493,7 +493,7 @@ def detect_provider_candidates(api_key: str, custom_url: str = ""):
             return [("LM Studio", url, "openai", "", "local-model")]
         return [("Custom", url, "openai", "whisper-large-v3-turbo", "gpt-4o-mini")]
     if key.startswith("gsk_"):
-        return [("Groq", "https://api.groq.com/openai/v1", "openai", "whisper-large-v3-turbo", "llama-3.3-70b-versatile")]
+        return [("Groq", "https://api.groq.com/openai/v1", "openai", "whisper-large-v3-turbo", "llama-3.1-8b-instant")]
     if key.startswith("sk-or-"):
         return [("OpenRouter", "https://openrouter.ai/api/v1", "openai", "", "openai/gpt-4o-mini")]
     if key.startswith("sk-ant-"):
@@ -506,7 +506,7 @@ def detect_provider_candidates(api_key: str, custom_url: str = ""):
             ("Together AI", "https://api.together.xyz/v1", "openai", "", "meta-llama/Llama-3.3-70B-Instruct-Turbo"),
         ]
     return [
-        ("Groq", "https://api.groq.com/openai/v1", "openai", "whisper-large-v3-turbo", "llama-3.3-70b-versatile"),
+        ("Groq", "https://api.groq.com/openai/v1", "openai", "whisper-large-v3-turbo", "llama-3.1-8b-instant"),
         ("OpenAI", "https://api.openai.com/v1", "openai", "whisper-1", "gpt-4o-mini"),
     ]
 

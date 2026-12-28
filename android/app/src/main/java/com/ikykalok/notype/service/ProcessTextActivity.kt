@@ -7,6 +7,13 @@ import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,6 +34,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -46,11 +54,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -370,7 +380,8 @@ class ProcessTextActivity : ComponentActivity() {
                     }
                 }
 
-                // Typed instruction fallback
+                // Typed instruction composer with WhatsApp-style Mic <-> Send morph on focus
+                var isComposerFocused by remember { mutableStateOf(false) }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -381,10 +392,46 @@ class ProcessTextActivity : ComponentActivity() {
                         onValueChange = onInstructionChange,
                         placeholder = { Text("Or type instruction (e.g. translate to Hindi)") },
                         singleLine = true,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .onFocusChanged { isComposerFocused = it.isFocused }
                     )
-                    OutlinedButton(onClick = onRunTyped, enabled = customInstruction.isNotBlank() && !isProcessing) {
-                        Text("Go")
+                    AnimatedVisibility(
+                        visible = isComposerFocused || customInstruction.isNotBlank() || isRecording,
+                        enter = fadeIn() + scaleIn(initialScale = 0.8f),
+                        exit = fadeOut() + scaleOut(targetScale = 0.8f)
+                    ) {
+                        val isSend = customInstruction.isNotBlank() && !isRecording
+                        Box(
+                            modifier = Modifier
+                                .size(46.dp)
+                                .clip(CircleShape)
+                                .background(if (isRecording) NotypeColors.Red else MaterialTheme.colorScheme.primary)
+                                .clickable(enabled = !isProcessing) {
+                                    if (isSend) onRunTyped() else onToggleVoiceCommand()
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            AnimatedContent(
+                                targetState = Pair(isSend, isRecording),
+                                transitionSpec = {
+                                    (fadeIn() + scaleIn(initialScale = 0.8f)) togetherWith
+                                        (fadeOut() + scaleOut(targetScale = 0.8f))
+                                },
+                                label = "composerMicSend"
+                            ) { (send, rec) ->
+                                Icon(
+                                    imageVector = when {
+                                        rec -> Icons.Default.Stop
+                                        send -> Icons.AutoMirrored.Filled.Send
+                                        else -> Icons.Default.Mic
+                                    },
+                                    contentDescription = if (send) "Send" else "Voice",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
                     }
                 }
 

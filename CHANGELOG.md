@@ -4,6 +4,14 @@ All notable changes to Notype are documented here. This project follows [Semanti
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-29
+
+### Fixed & Improved
+
+- Strict input-field-only Smart Floating Mic with explicit tap/focus gating, composer-bounds anchoring, manual-typing auto-hide, and WhatsApp-style Mic ↔ Send composer morphing.
+- Audio & engine speed/accuracy upgrade: Android `NoiseSuppressor`/`AutomaticGainControl`/`AcousticEchoCanceler`, 200ms VAD lead padding, soft-limiter PCM normalization, `whisper.cpp` `initial_prompt` + `-DNDEBUG` + background model warm-up, and fast Groq `llama-3.1-8b-instant` / transient retry support.
+- Full Typewriter repair: cursor-preserving `TextFieldValue`, 50-step Undo/Redo, cursor-aware formatting (Heading, Bullets, Checklist, Table), debounced & lifecycle-safe auto-save, delete-Undo snackbar, SAF `.md` export, and mic-recording sound mute.
+
 ## [1.0.1] - 2026-12-24
 
 ### Fixed & Improved

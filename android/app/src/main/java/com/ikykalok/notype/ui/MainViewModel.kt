@@ -667,15 +667,58 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun runNoteAiAction(sourceText: String, instruction: String, onResult: (String) -> Unit) {
-        if (sourceText.isBlank()) return
+    fun restoreDraft(draft: TypewriterDraftEntity) {
+        viewModelScope.launch {
+            draftDao.upsert(draft.copy(deletedAtMillis = null, updatedAtMillis = System.currentTimeMillis()))
+            _activeDraftId.value = draft.id
+        }
+    }
+
+    fun runNoteAiAction(
+        sourceText: String,
+        instruction: String,
+        onError: (String) -> Unit = {},
+        onResult: (String) -> Unit
+    ) {
+        if (sourceText.isBlank()) {
+            onError("Write or dictate some text on the page first.")
+            return
+        }
         viewModelScope.launch {
             runCatching {
                 container.dictationCoordinator.runAiTextAction(sourceText, instruction)
             }.onSuccess { result ->
-                if (result.isNotBlank()) onResult(result)
+                if (result.isNotBlank()) {
+                    onResult(result)
+                } else {
+                    onError("AI returned an empty response.")
+                }
             }.onFailure { err ->
-                _homeStatusMessage.value = err.message ?: "AI action failed."
+                val msg = err.message ?: "AI action failed — configure an LLM provider in Settings."
+                _homeStatusMessage.value = msg
+                onError(msg)
+            }
+        }
+    }
+
+    fun runTypewriterSelectionEdit(
+        selectedText: String,
+        instruction: String,
+        onError: (String) -> Unit = {},
+        onResult: (String) -> Unit
+    ) {
+        if (selectedText.isBlank()) return
+        viewModelScope.launch {
+            runCatching {
+                container.dictationCoordinator.runEditInstructionOnText(
+                    selectedText = selectedText,
+                    instruction = instruction,
+                    snapshot = DictationContextSnapshot(targetAppName = "Notype Typewriter", selectedText = selectedText)
+                ).finalText
+            }.onSuccess { result ->
+                if (result.isNotBlank()) onResult(result) else onError("No rewrite produced.")
+            }.onFailure { err ->
+                onError(err.message ?: "Edit failed — check your LLM provider.")
             }
         }
     }

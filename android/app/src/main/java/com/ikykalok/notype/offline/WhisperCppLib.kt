@@ -45,6 +45,7 @@ object WhisperCppLib {
         numThreads: Int,
         audioData: FloatArray,
         languageStr: String,
+        initialPromptStr: String,
         translate: Boolean,
         tdrzEnable: Boolean,
         tokenTimestamps: Boolean,
@@ -97,7 +98,30 @@ class OfflineWhisperEngine(
     @Volatile
     private var unloadJob: kotlinx.coroutines.Job? = null
 
-    fun preferredThreads(): Int = min(4, Runtime.getRuntime().availableProcessors().coerceAtLeast(2))
+    fun preferredThreads(): Int {
+        val procs = Runtime.getRuntime().availableProcessors().coerceAtLeast(2)
+        return (procs / 2).coerceIn(2, 6)
+    }
+
+    suspend fun warmUp(modelIdOrFilename: String, idleUnloadSeconds: Int = 600): Boolean = withContext(singleThread) {
+        if (!WhisperCppLib.isNativeAvailable()) return@withContext false
+        val modelFile = modelManager.resolveModelFile(modelIdOrFilename) ?: return@withContext false
+        if (!OfflineModelManager.validateGgmlFile(modelFile)) return@withContext false
+        if (loadedModelPath == modelFile.absolutePath && contextPtr != 0L) {
+            scheduleIdleUnload(idleUnloadSeconds)
+            return@withContext true
+        }
+        if (contextPtr != 0L) WhisperCppLib.nativeFreeContext(contextPtr)
+        val ptr = WhisperCppLib.nativeInitContext(modelFile.absolutePath)
+        if (ptr != 0L) {
+            contextPtr = ptr
+            loadedModelPath = modelFile.absolutePath
+            scheduleIdleUnload(idleUnloadSeconds)
+            true
+        } else {
+            false
+        }
+    }
 
     suspend fun unloadModel() = withContext(singleThread) {
         if (contextPtr != 0L) {
@@ -120,11 +144,13 @@ class OfflineWhisperEngine(
         wavFile: File,
         modelIdOrFilename: String,
         language: String = "",
+        initialPrompt: String = "",
         translate: Boolean = false,
         tdrzEnable: Boolean = false,
+        tokenTimestamps: Boolean = false,
         vadConfig: SileroVadConfig? = null,
         vadModelId: String = "silero-vad-v6",
-        idleUnloadSeconds: Int = 300
+        idleUnloadSeconds: Int = 600
     ): OfflineTranscriptionOutput = withContext(singleThread) {
         if (!WhisperCppLib.isNativeAvailable()) {
             throw IllegalStateException("Offline native engine library is unavailable on this runtime.")
@@ -159,16 +185,17 @@ class OfflineWhisperEngine(
             numThreads = threads,
             audioData = floatSamples,
             languageStr = language.trim(),
+            initialPromptStr = initialPrompt.trim(),
             translate = translate,
             tdrzEnable = tdrzEnable,
-            tokenTimestamps = true,
+            tokenTimestamps = tokenTimestamps,
             vadEnable = useVad,
             vadModelPathStr = vadFile?.absolutePath.orEmpty(),
             vadThreshold = vadConfig?.threshold ?: 0.50f,
             vadMinSpeechMs = vadConfig?.minSpeechDurationMs ?: 250,
             vadMinSilenceMs = vadConfig?.minSilenceDurationMs ?: 100,
             vadMaxSpeechS = vadConfig?.maxSpeechDurationS?.toFloat() ?: 28.0f,
-            vadSpeechPadMs = vadConfig?.speechPadMs ?: 30
+            vadSpeechPadMs = vadConfig?.speechPadMs ?: 200
         )
         scheduleIdleUnload(idleUnloadSeconds)
 

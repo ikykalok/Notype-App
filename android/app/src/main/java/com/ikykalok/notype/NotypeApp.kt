@@ -41,10 +41,25 @@ class NotypeApp : Application() {
         // Warm DB, Keystore, Preferences, and Offline Model directory on IO so cold launch has zero Main-Thread blocking I/O.
         container.appScope.launch {
             runCatching {
-                container.settingsRepository
+                val settings = container.settingsRepository.current
                 container.keyStore
                 container.providerRepository.ensureSeeded()
                 container.offlineModelManager.ensureBundledVadExtracted(this@NotypeApp)
+                if (settings.sttEngineMode == com.ikykalok.notype.data.SttEngineMode.OFFLINE_WHISPER_CPP) {
+                    container.offlineWhisperEngine.warmUp(
+                        modelIdOrFilename = settings.offlineModelId,
+                        idleUnloadSeconds = settings.offlineIdleUnloadSeconds
+                    )
+                }
+            }
+        }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_RUNNING_LOW) {
+            container.appScope.launch {
+                runCatching { container.offlineWhisperEngine.unloadModel() }
             }
         }
     }

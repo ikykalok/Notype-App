@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,10 +34,14 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
+import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PushPin
@@ -57,14 +63,22 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,11 +87,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import com.ikykalok.notype.audio.TypewriterSoundEngine
 import com.ikykalok.notype.audio.TypewriterSoundKind
 import com.ikykalok.notype.data.MeetingSessionEntity
@@ -122,11 +140,36 @@ fun TypewriterScreen(
     }
 
     var titleText by remember(currentDraft?.id) { mutableStateOf(currentDraft?.title ?: "Untitled Page") }
-    var bodyText by remember(currentDraft?.id) { mutableStateOf(currentDraft?.content ?: "") }
+    var bodyValue by remember(currentDraft?.id) {
+        val initial = currentDraft?.content ?: ""
+        mutableStateOf(TextFieldValue(initial, TextRange(initial.length)))
+    }
     var paperTone by remember(currentDraft?.id) { mutableStateOf(currentDraft?.paperTone ?: "cream") }
     var folderText by remember(currentDraft?.id) { mutableStateOf(currentDraft?.folder ?: "") }
     var showDraftsSheet by remember { mutableStateOf(false) }
     var workspaceMode by remember { mutableStateOf("Paper") }
+    var noteActionStatus by remember { mutableStateOf<String?>(null) }
+    var undoVersion by remember(currentDraft?.id) { mutableIntStateOf(0) }
+    val undoStack = remember(currentDraft?.id) { TypewriterUndoStack(maxDepth = 50) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
+
+    val exportDocLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/markdown")
+    ) { uri: Uri? ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    val content = "# $titleText\n\n${bodyValue.text}"
+                    out.write(content.toByteArray(Charsets.UTF_8))
+                }
+            }.onSuccess {
+                noteActionStatus = "Exported document"
+            }.onFailure {
+                noteActionStatus = "Export failed: ${it.localizedMessage}"
+            }
+        }
+    }
 
     val paperBg = PaperTones[paperTone] ?: PaperTones.getValue("cream")
     val inkColor = Color(0xFF1E1C1A)
@@ -136,27 +179,58 @@ fun TypewriterScreen(
         recorderLevel
     }
 
+    // Mute typewriter mechanical clicks while microphone is recording
+    LaunchedEffect(dictationState) {
+        TypewriterSoundEngine.mutedForRecording = (dictationState == DictationUiState.RECORDING)
+    }
+
     fun persistEdits(
         nextTitle: String = titleText,
-        nextBody: String = bodyText,
+        nextBody: String = bodyValue.text,
         nextTone: String = paperTone,
         nextFolder: String = folderText
     ) {
         currentDraft?.let { viewModel.saveDraft(it, nextTitle, nextBody, nextTone, nextFolder, it.pinned) }
     }
 
-    fun appendDictatedText(spoken: String) {
+    // Debounced auto-save + immediate save when switching drafts or leaving screen
+    LaunchedEffect(currentDraft?.id, titleText, bodyValue.text, paperTone, folderText) {
+        if (currentDraft == null) return@LaunchedEffect
+        delay(400L)
+        persistEdits()
+    }
+    DisposableEffect(currentDraft?.id) {
+        onDispose {
+            TypewriterSoundEngine.mutedForRecording = false
+            persistEdits()
+        }
+    }
+
+    fun updateBodyWithUndo(next: TextFieldValue) {
+        if (next.text != bodyValue.text) {
+            undoStack.push(bodyValue)
+            undoVersion++
+        }
+        bodyValue = next
+    }
+
+    fun insertDictatedAtCursor(spoken: String) {
         if (spoken.isBlank()) return
-        val separator = if (bodyText.isEmpty() || bodyText.endsWith("\n") || bodyText.endsWith(" ")) "" else " "
-        val updated = bodyText + separator + spoken
-        bodyText = updated
-        persistEdits(nextBody = updated)
+        val updated = TypewriterTextHelpers.insertAtCursorOrReplace(bodyValue, spoken, smartSpace = true)
+        updateBodyWithUndo(updated)
+        persistEdits(nextBody = updated.text)
         TypewriterSoundEngine.play(TypewriterSoundKind.BELL, settings.typewriterSoundEnabled)
     }
 
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        containerColor = Color.Transparent
+    ) { innerPadding ->
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .padding(innerPadding)
+            .imePadding()
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -201,18 +275,25 @@ fun TypewriterScreen(
                         )
                     }
                 }
-                IconButton(onClick = { viewModel.copyText(bodyText) }) {
+                IconButton(onClick = { viewModel.copyText(bodyValue.text) }) {
                     Icon(Icons.Default.ContentCopy, contentDescription = "Copy text")
+                }
+                IconButton(onClick = {
+                    val safeName = titleText.trim().ifEmpty { "notype-draft" }
+                        .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                    exportDocLauncher.launch("$safeName.md")
+                }) {
+                    Icon(Icons.Default.Download, contentDescription = "Save .md file")
                 }
                 IconButton(onClick = {
                     val shareIntent = Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"
                         putExtra(Intent.EXTRA_SUBJECT, titleText)
-                        putExtra(Intent.EXTRA_TEXT, bodyText)
+                        putExtra(Intent.EXTRA_TEXT, bodyValue.text)
                     }
-                    context.startActivity(Intent.createChooser(shareIntent, "Export Draft (.md / .txt)"))
+                    context.startActivity(Intent.createChooser(shareIntent, "Share Draft"))
                 }) {
-                    Icon(Icons.Default.Share, contentDescription = "Share or Export")
+                    Icon(Icons.Default.Share, contentDescription = "Share")
                 }
             }
         }
@@ -248,29 +329,73 @@ fun TypewriterScreen(
                 )
             }
             Spacer(Modifier.width(8.dp))
+            FormatButton(
+                icon = Icons.AutoMirrored.Filled.Undo,
+                label = "Undo",
+                enabled = undoVersion >= 0 && undoStack.canUndo
+            ) {
+                undoStack.undo(bodyValue)?.let { prev ->
+                    bodyValue = prev
+                    undoVersion++
+                    persistEdits(nextBody = prev.text)
+                }
+            }
+            FormatButton(
+                icon = Icons.AutoMirrored.Filled.Redo,
+                label = "Redo",
+                enabled = undoVersion >= 0 && undoStack.canRedo
+            ) {
+                undoStack.redo(bodyValue)?.let { next ->
+                    bodyValue = next
+                    undoVersion++
+                    persistEdits(nextBody = next.text)
+                }
+            }
             FormatButton(icon = Icons.Default.Title, label = "Heading") {
-                val prefix = if (bodyText.isEmpty() || bodyText.endsWith("\n")) "# " else "\n\n# "
-                bodyText += prefix
-                persistEdits(nextBody = bodyText)
+                val updated = TypewriterTextHelpers.applyHeadingAtCursor(bodyValue)
+                updateBodyWithUndo(updated)
+                persistEdits(nextBody = updated.text)
             }
             FormatButton(icon = Icons.AutoMirrored.Filled.FormatListBulleted, label = "Bullets") {
-                val prefix = if (bodyText.isEmpty() || bodyText.endsWith("\n")) "- " else "\n- "
-                bodyText += prefix
-                persistEdits(nextBody = bodyText)
+                val updated = TypewriterTextHelpers.applyBulletAtCursor(bodyValue)
+                updateBodyWithUndo(updated)
+                persistEdits(nextBody = updated.text)
+            }
+            FormatButton(icon = Icons.Default.CheckBox, label = "Checklist") {
+                val updated = TypewriterTextHelpers.applyChecklistAtCursor(bodyValue)
+                updateBodyWithUndo(updated)
+                persistEdits(nextBody = updated.text)
             }
             FormatButton(icon = Icons.Default.TableChart, label = "Table") {
-                val tableTemplate = "\n| Column 1 | Column 2 |\n| --- | --- |\n| Item | Value |\n"
-                bodyText += tableTemplate
-                persistEdits(nextBody = bodyText)
+                val updated = TypewriterTextHelpers.insertTableAtCursor(bodyValue)
+                updateBodyWithUndo(updated)
+                persistEdits(nextBody = updated.text)
             }
             CleanupPromptBuilder.NOTE_AI_ACTIONS.forEach { (actionLabel, instruction) ->
                 FormatButton(icon = Icons.Default.AutoFixHigh, label = actionLabel) {
-                    viewModel.runNoteAiAction(bodyText, instruction) { result ->
-                        bodyText = "$bodyText\n\n---\n### $actionLabel\n$result"
-                        persistEdits(nextBody = bodyText)
-                    }
+                    noteActionStatus = "Running $actionLabel..."
+                    viewModel.runNoteAiAction(
+                        sourceText = bodyValue.text,
+                        instruction = instruction,
+                        onError = { err -> noteActionStatus = err },
+                        onResult = { result ->
+                            noteActionStatus = null
+                            val appended = "${bodyValue.text.trimEnd()}\n\n---\n### $actionLabel\n$result"
+                            val updated = TextFieldValue(appended, TextRange(appended.length))
+                            updateBodyWithUndo(updated)
+                            persistEdits(nextBody = updated.text)
+                        }
+                    )
                 }
             }
+        }
+
+        if (!noteActionStatus.isNullOrBlank()) {
+            Text(
+                text = noteActionStatus!!,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary
+            )
         }
 
         // Special Elite Paper Desk Canvas
@@ -302,7 +427,6 @@ fun TypewriterScreen(
                     value = titleText,
                     onValueChange = { next ->
                         titleText = next
-                        persistEdits(nextTitle = next)
                     },
                     textStyle = TextStyle(
                         fontFamily = SpecialEliteFontFamily,
@@ -315,19 +439,22 @@ fun TypewriterScreen(
                 )
 
                 BasicTextField(
-                    value = bodyText,
+                    value = bodyValue,
                     onValueChange = { next ->
-                        if (settings.typewriterSoundEnabled && next.length != bodyText.length) {
+                        if (settings.typewriterSoundEnabled && next.text.length != bodyValue.text.length) {
                             val kind = when {
-                                next.length < bodyText.length -> TypewriterSoundKind.BACKSPACE
-                                next.endsWith("\n") -> TypewriterSoundKind.RETURN
-                                next.endsWith(" ") -> TypewriterSoundKind.SPACE
+                                next.text.length < bodyValue.text.length -> TypewriterSoundKind.BACKSPACE
+                                next.text.endsWith("\n") -> TypewriterSoundKind.RETURN
+                                next.text.endsWith(" ") -> TypewriterSoundKind.SPACE
                                 else -> TypewriterSoundKind.KEY
                             }
                             TypewriterSoundEngine.play(kind, true)
                         }
-                        bodyText = next
-                        persistEdits(nextBody = next)
+                        if (next.text != bodyValue.text) {
+                            undoStack.push(bodyValue)
+                            undoVersion++
+                        }
+                        bodyValue = next
                     },
                     textStyle = TextStyle(
                         fontFamily = SpecialEliteFontFamily,
@@ -338,9 +465,9 @@ fun TypewriterScreen(
                     cursorBrush = SolidColor(NotypeColors.DeepGreen),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(420.dp),
+                        .heightIn(min = 320.dp),
                     decorationBox = { inner ->
-                        if (bodyText.isEmpty()) {
+                        if (bodyValue.text.isEmpty()) {
                             Text(
                                 text = "Start typing or hold the mic below to dictate onto paper...",
                                 fontFamily = SpecialEliteFontFamily,
@@ -360,13 +487,14 @@ fun TypewriterScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            val words = bodyText.trim().split(Regex("\\s+")).count { it.isNotEmpty() }
+            val words = bodyValue.text.trim().split(Regex("\\s+")).count { it.isNotEmpty() }
             Text(
-                text = "$words words · ${bodyText.length} chars",
+                text = "$words words · ${bodyValue.text.length} chars",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
+            val hasSelection = !bodyValue.selection.collapsed
             Box(
                 modifier = Modifier
                     .clip(CircleShape)
@@ -377,7 +505,7 @@ fun TypewriterScreen(
                             DictationUiState.IDLE -> MaterialTheme.colorScheme.primary
                         }
                     )
-                    .pointerInput(status.hasMicPermission, dictationState) {
+                    .pointerInput(status.hasMicPermission, dictationState, hasSelection) {
                         detectTapGestures(
                             onPress = {
                                 if (!status.hasMicPermission) {
@@ -385,10 +513,10 @@ fun TypewriterScreen(
                                     return@detectTapGestures
                                 }
                                 if (dictationState == DictationUiState.IDLE) {
-                                    viewModel.startDictation { spoken -> appendDictatedText(spoken) }
+                                    viewModel.startDictation { spoken -> insertDictatedAtCursor(spoken) }
                                     tryAwaitRelease()
                                     if (viewModel.dictationState.value == DictationUiState.RECORDING) {
-                                        viewModel.stopDictation { spoken -> appendDictatedText(spoken) }
+                                        viewModel.stopDictation { spoken -> insertDictatedAtCursor(spoken) }
                                     }
                                 }
                             }
@@ -414,7 +542,7 @@ fun TypewriterScreen(
                         text = when (dictationState) {
                             DictationUiState.RECORDING -> "Release"
                             DictationUiState.PROCESSING -> "Cleaning..."
-                            DictationUiState.IDLE -> "Hold to Dictate"
+                            DictationUiState.IDLE -> if (hasSelection) "Hold to Replace" else "Hold to Dictate"
                         },
                         color = Color.White,
                         style = MaterialTheme.typography.labelLarge
@@ -424,21 +552,36 @@ fun TypewriterScreen(
         }
         }
     }
+    }
 
     if (showDraftsSheet) {
         DraftsDrawerSheet(
             drafts = drafts,
             activeDraftId = currentDraft?.id,
             onSelect = {
+                persistEdits()
                 viewModel.selectOrCreateDraft(it.id)
                 showDraftsSheet = false
             },
             onCreate = {
+                persistEdits()
                 viewModel.createNewDraft()
                 showDraftsSheet = false
             },
             onTogglePin = { viewModel.toggleDraftPinned(it) },
-            onDelete = { viewModel.deleteDraft(it.id) },
+            onDelete = { deleted ->
+                viewModel.deleteDraft(deleted.id)
+                coroutineScope.launch {
+                    val res = snackbarHostState.showSnackbar(
+                        message = "Deleted \"${deleted.title}\"",
+                        actionLabel = "Undo",
+                        duration = SnackbarDuration.Short
+                    )
+                    if (res == SnackbarResult.ActionPerformed) {
+                        viewModel.restoreDraft(deleted)
+                    }
+                }
+            },
             onDismiss = { showDraftsSheet = false }
         )
     }
@@ -448,6 +591,7 @@ fun TypewriterScreen(
 private fun FormatButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
+    enabled: Boolean = true,
     onClick: () -> Unit
 ) {
     Row(
@@ -455,13 +599,22 @@ private fun FormatButton(
             .clip(CircleShape)
             .background(MaterialTheme.colorScheme.surface)
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Icon(icon, contentDescription = null, modifier = Modifier.size(14.dp))
-        Text(label, style = MaterialTheme.typography.labelSmall)
+        Icon(
+            icon,
+            contentDescription = null,
+            modifier = Modifier.size(14.dp),
+            tint = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
+        )
+        Text(
+            label,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
+        )
     }
 }
 

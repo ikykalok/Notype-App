@@ -195,8 +195,8 @@ object ApiAutoDetector {
         } else {
             val llmPrefs = when (preset) {
                 ProviderPreset.GROQ -> listOf(
-                    "llama-3.3-70b-versatile",
                     "llama-3.1-8b-instant",
+                    "llama-3.3-70b-versatile",
                     "openai/gpt-oss-20b",
                     "qwen/qwen3-32b"
                 )

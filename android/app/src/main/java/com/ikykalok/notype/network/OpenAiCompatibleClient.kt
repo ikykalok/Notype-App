@@ -398,28 +398,46 @@ class OpenAiCompatibleClient(
         baseUrl: String,
         model: String
     ): String {
-        val response = try {
-            timedClient.newCall(request).execute()
-        } catch (e: Exception) {
-            throw ProviderApiException(friendlyNetworkMessage(e))
-        }
+        var lastError: Exception? = null
+        for (attempt in 0..1) {
+            val response = try {
+                timedClient.newCall(request).execute()
+            } catch (e: Exception) {
+                lastError = e
+                if (attempt == 0 && (e is SocketTimeoutException || e is java.io.IOException)) {
+                    runCatching { Thread.sleep(220L) }
+                    continue
+                }
+                throw ProviderApiException(friendlyNetworkMessage(e))
+            }
 
-        response.use { res ->
-            val bodyString = res.body?.string().orEmpty()
-            if (res.isSuccessful) {
-                return bodyString
+            var retryTransient = false
+            response.use { res ->
+                val bodyString = res.body?.string().orEmpty()
+                if (res.isSuccessful) {
+                    return bodyString
+                }
+                val code = res.code
+                if (attempt == 0 && code in setOf(502, 503, 504)) {
+                    retryTransient = true
+                } else {
+                    val retryAfter = res.header("Retry-After")?.toLongOrNull()?.coerceIn(1L, 86_400L) ?: 60L
+                    if (code == 429) {
+                        LlmCooldownManager.setCooldown(baseUrl, model, retryAfter)
+                    }
+                    throw ProviderApiException(
+                        message = friendlyHttpMessage(stage, code, baseUrl),
+                        statusCode = code,
+                        retryAfterSeconds = retryAfter
+                    )
+                }
             }
-            val code = res.code
-            val retryAfter = res.header("Retry-After")?.toLongOrNull()?.coerceIn(1L, 86_400L) ?: 60L
-            if (code == 429) {
-                LlmCooldownManager.setCooldown(baseUrl, model, retryAfter)
+            if (retryTransient) {
+                runCatching { Thread.sleep(220L) }
+                continue
             }
-            throw ProviderApiException(
-                message = friendlyHttpMessage(stage, code, baseUrl),
-                statusCode = code,
-                retryAfterSeconds = retryAfter
-            )
         }
+        throw ProviderApiException(friendlyNetworkMessage(lastError ?: java.io.IOException("Transient error")))
     }
 
     private data class GetOutcome(

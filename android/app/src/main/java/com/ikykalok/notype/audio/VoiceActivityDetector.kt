@@ -18,7 +18,7 @@ object VoiceActivityDetector {
     const val SAMPLE_RATE = 16_000
     private const val WINDOW_MS = 10
     private const val SILENCE_RATIO = 0.02f
-    private const val KEEP_LEAD_MS = 50
+    private const val KEEP_LEAD_MS = 200
     private const val KEEP_TRAIL_MS = 370
     const val DEFAULT_SILENCE_THRESHOLD = 500
     const val DEFAULT_PAUSE_MS = 600
@@ -92,6 +92,44 @@ object VoiceActivityDetector {
         val startIdx = max(0, first * windowSize - leadSamples)
         val endIdx = min(pcmSamples.size, (last + 1) * windowSize + trailSamples)
         return pcmSamples.copyOfRange(startIdx, endIdx)
+    }
+
+    /**
+     * Gently boosts quiet microphone recordings toward a comfortable speech level using a
+     * bounded gain + soft-knee limiter so soft speech transcribes accurately without clipping.
+     */
+    fun normalizePeakWithSoftLimiter(
+        samples: ShortArray,
+        targetPeak: Int = 24_576,
+        minPeakToBoost: Int = 350,
+        maxGain: Float = 8.0f
+    ): ShortArray {
+        if (samples.isEmpty()) return samples
+        var peak = 0
+        for (s in samples) {
+            val a = abs(s.toInt())
+            if (a > peak) peak = a
+        }
+        if (peak < minPeakToBoost || peak >= targetPeak) return samples
+
+        val gain = (targetPeak.toFloat() / peak.toFloat()).coerceIn(1.0f, maxGain)
+        if (gain <= 1.05f) return samples
+
+        val out = ShortArray(samples.size)
+        val softThreshold = 29_491.0f // 0.90 of Short.MAX_VALUE
+        for (i in samples.indices) {
+            val scaled = samples[i].toFloat() * gain
+            val limited = if (abs(scaled) <= softThreshold) {
+                scaled
+            } else {
+                val sign = if (scaled >= 0f) 1f else -1f
+                val excess = abs(scaled) - softThreshold
+                val headroom = Short.MAX_VALUE.toFloat() - softThreshold
+                sign * (softThreshold + headroom * (excess / (excess + headroom)))
+            }
+            out[i] = limited.roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+        }
+        return out
     }
 
     fun resamplePcm16(samples: ShortArray, srcRate: Int, dstRate: Int = SAMPLE_RATE): ShortArray {

@@ -75,10 +75,12 @@ class DictationCoordinator(
         if (settings.sttEngineMode == SttEngineMode.OFFLINE_WHISPER_CPP) {
             val engine = offlineWhisperEngine
                 ?: throw ProviderApiException("Offline whisper.cpp engine unavailable.")
+            val hint = VocabularyEngine.whisperSpellingHint(settings.customVocabulary)
             val out = engine.transcribeWavFile(
                 wavFile = wavFile,
                 modelIdOrFilename = settings.offlineModelId,
                 language = settings.transcriptionLanguage,
+                initialPrompt = hint,
                 tdrzEnable = settings.offlineTdrzEnabled,
                 vadConfig = if (settings.offlineVadEnabled) SileroVadConfig(threshold = settings.offlineVadThreshold) else null,
                 idleUnloadSeconds = settings.offlineIdleUnloadSeconds
@@ -128,10 +130,12 @@ class DictationCoordinator(
             } else {
                 settings.transcriptionLanguage
             }
+            val hint = VocabularyEngine.whisperSpellingHint(settings.customVocabulary)
             val out = engine.transcribeWavFile(
                 wavFile = audioFile,
                 modelIdOrFilename = settings.offlineModelId,
                 language = offlineLang,
+                initialPrompt = hint,
                 translate = useSttTranslate,
                 tdrzEnable = settings.offlineTdrzEnabled,
                 vadConfig = if (settings.offlineVadEnabled) SileroVadConfig(threshold = settings.offlineVadThreshold) else null,

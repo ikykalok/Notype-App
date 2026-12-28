@@ -28,8 +28,11 @@ object TypewriterSoundEngine {
         TypewriterSoundKind.entries.associateWith { synthesize(it) }
     }
 
+    @Volatile
+    var mutedForRecording: Boolean = false
+
     fun play(kind: TypewriterSoundKind, enabled: Boolean) {
-        if (!enabled) return
+        if (!enabled || mutedForRecording) return
         scope.launch {
             val pcm = cache[kind] ?: return@launch
             runCatching {

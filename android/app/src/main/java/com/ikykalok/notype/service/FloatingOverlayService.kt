@@ -101,6 +101,9 @@ class FloatingOverlayService : Service() {
     private var notchView: ComposeView? = null
     private var fabParams: WindowManager.LayoutParams? = null
     private var typingFocused by mutableStateOf(NotypeAccessibilityService.isTypingFocused)
+    private var userDraggedPosition = false
+    private var lastAnchoredPackage: String? = null
+    private var isFabCurrentlyShown = false
 
     private enum class PillState { IDLE, RECORDING_HOLD, RECORDING_LOCKED, PROCESSING, RESULT_PASTE_AGAIN, ERROR }
 
@@ -154,13 +157,24 @@ class FloatingOverlayService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        NotypeAccessibilityService.onTypingFocusChanged = { focused ->
+        NotypeAccessibilityService.onTypingTargetChanged = { info ->
             serviceScope.launch {
-                typingFocused = focused
+                typingFocused = info.isVisible
+                if (info.packageName != null && info.packageName != lastAnchoredPackage) {
+                    lastAnchoredPackage = info.packageName
+                    userDraggedPosition = false
+                }
+                if (info.isVisible && info.bounds != null && !userDraggedPosition && pillState == PillState.IDLE) {
+                    anchorFabNearInput(info.bounds)
+                }
                 updateFabVisibility()
             }
         }
-        typingFocused = NotypeAccessibilityService.isTypingFocused
+        val initialTarget = NotypeAccessibilityService.currentTargetInfo
+        typingFocused = initialTarget.isVisible
+        if (initialTarget.isVisible && initialTarget.bounds != null) {
+            anchorFabNearInput(initialTarget.bounds)
+        }
         updateFabVisibility()
 
         when (intent?.action) {
@@ -176,6 +190,8 @@ class FloatingOverlayService : Service() {
     override fun onDestroy() {
         isRunning = false
         NotypeAccessibilityService.onTypingFocusChanged = null
+        NotypeAccessibilityService.onTypingTargetChanged = null
+        NotypeAccessibilityService.isDictationBusy = false
         container.settingsRepository.update { it.copy(floatingOverlayEnabled = false) }
         streamingSession?.cancel()
         streamingSession = null
@@ -225,6 +241,7 @@ class FloatingOverlayService : Service() {
                         level = level,
                         triggerMode = settings.overlayTriggerMode,
                         onDragBy = { dx, dy ->
+                            userDraggedPosition = true
                             params.x += dx.roundToInt()
                             params.y += dy.roundToInt()
                             runCatching { windowManager.updateViewLayout(this, params) }
@@ -244,6 +261,10 @@ class FloatingOverlayService : Service() {
                 }
             }
         }
+        fab.visibility = android.view.View.GONE
+        fab.alpha = 0f
+        fab.scaleX = 0.85f
+        fab.scaleY = 0.85f
         fabView = fab
         val fabAttached = runCatching { windowManager.addView(fab, params) }.isSuccess
         if (!fabAttached) {
@@ -546,15 +567,74 @@ class FloatingOverlayService : Service() {
         }
     }
 
+    private fun anchorFabNearInput(bounds: android.graphics.Rect) {
+        val fab = fabView ?: return
+        val params = fabParams ?: return
+        val dm = resources.displayMetrics
+        val density = dm.density
+        val pillWidthPx = (64 * density).roundToInt()
+        val pillHeightPx = (48 * density).roundToInt()
+        val marginPx = (10 * density).roundToInt()
+        val sendClearancePx = (68 * density).roundToInt()
+
+        // Position near the trailing edge just above the input box (or aligned beside it),
+        // keeping the target app's native Send/Attach buttons unobstructed.
+        val targetX = (bounds.right - pillWidthPx - sendClearancePx)
+            .coerceIn(marginPx, (dm.widthPixels - pillWidthPx - marginPx).coerceAtLeast(marginPx))
+        val aboveInputY = bounds.top - pillHeightPx - marginPx
+        val targetY = if (aboveInputY >= (72 * density)) {
+            aboveInputY
+        } else {
+            (bounds.centerY() - pillHeightPx / 2)
+        }.coerceIn((64 * density).roundToInt(), (dm.heightPixels - pillHeightPx - (96 * density)).roundToInt())
+
+        if (params.x != targetX || params.y != targetY) {
+            params.x = targetX
+            params.y = targetY
+            if (fab.isAttachedToWindow) {
+                runCatching { windowManager.updateViewLayout(fab, params) }
+            }
+        }
+    }
+
     private fun updateFabVisibility() {
         val fab = fabView ?: return
         val settings = container.settingsRepository.current
         val a11yActive = NotypeAccessibilityService.instance != null
+        val busy = pillState != PillState.IDLE
+        NotypeAccessibilityService.isDictationBusy = busy
         val shouldShow = settings.overlayVisibilityMode == OverlayVisibilityMode.ALWAYS_VISIBLE ||
             !a11yActive ||
             typingFocused ||
-            pillState != PillState.IDLE
-        fab.visibility = if (shouldShow) android.view.View.VISIBLE else android.view.View.GONE
+            busy
+
+        if (shouldShow == isFabCurrentlyShown) return
+        isFabCurrentlyShown = shouldShow
+        fab.animate().cancel()
+        if (shouldShow) {
+            fab.visibility = android.view.View.VISIBLE
+            fab.animate()
+                .alpha(1f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(160L)
+                .setInterpolator(android.view.animation.DecelerateInterpolator())
+                .withEndAction(null)
+                .start()
+        } else {
+            fab.animate()
+                .alpha(0f)
+                .scaleX(0.85f)
+                .scaleY(0.85f)
+                .setDuration(140L)
+                .setInterpolator(android.view.animation.DecelerateInterpolator())
+                .withEndAction {
+                    if (!isFabCurrentlyShown) {
+                        fab.visibility = android.view.View.GONE
+                    }
+                }
+                .start()
+        }
     }
 
     private fun dismissNotch() {

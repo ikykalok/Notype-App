@@ -3,6 +3,17 @@
 All notable cross-platform releases for **Notype** (Android, Windows, macOS, and Linux).
 Zero accounts, zero telemetry, zero ads — 100% private BYOK & Offline dictation.
 
+## v1.0.2
+
+### Highlights
+- **Strict Input-Field-Only Smart Mic (WhatsApp-Style Precision):** The floating mic now stays completely hidden when merely opening or browsing apps, activates only on explicit tap/focus of a real non-password text field, anchors cleanly near the active input box, smoothly steps aside when you type manually so the app's Send button stays unobstructed, and adds WhatsApp-style Mic ↔ Send morphing in Notype's own composer fields.
+- **Maximum Speed & Accuracy (Online + Offline):** Added hardware `NoiseSuppressor`, `AutomaticGainControl`, and `AcousticEchoCanceler` with `MIC` fallback, `200ms` VAD lead padding, and soft-limiter PCM normalization; upgraded `whisper.cpp` with `-DNDEBUG`, `initial_prompt` custom vocabulary injection, `no_context` short-utterance anti-hallucination, and background model warm-up; and tuned Groq/FreeLLMAPI fast defaults (`llama-3.1-8b-instant` / `auto:fast`) with transient HTTP 502/503/504 retries.
+- **Complete Typewriter Repair:** Migrated to cursor-preserving `TextFieldValue` with `imePadding()`, 50-step Undo/Redo, cursor-aware Heading/Bullets/Checklist/Table formatting, cursor-exact dictation & selection replacement, debounced + lifecycle-safe auto-save, delete-Undo snackbar, SAF `.md` file export, and automatic sound muting while recording.
+
+### Platform Downloads
+- **Android:** `Notype v1.0.2.apk` (Signed with permanent certificate — upgrades cleanly over `v1.0.0` and `v1.0.1` without uninstalling!)
+- **Windows:** `Notype v1.0.2 Windows.exe`
+
 ## v1.0.1
 
 ### Highlights

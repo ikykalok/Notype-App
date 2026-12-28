@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.Rect
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -13,17 +14,24 @@ import android.view.accessibility.AccessibilityWindowInfo
 import com.ikykalok.notype.pipeline.DictationContextSnapshot
 
 /**
- * Pure state machine for debounced Wispr Flow-style typing-field detection.
+ * Pure state machine for strict input-field-only, debounced typing-field detection.
+ *
+ * Rules:
+ * - Never shows on app launch / window change alone without explicit tap/focus + active editable field.
+ * - Never hides while dictation is actively recording, processing, or showing Paste Again.
+ * - Hides when the user manually types non-empty text into the field (so the target app's Send button
+ *   stays unobstructed), and reappears if the user clears the field back to empty.
+ * - Debounces hide (default 250ms) when focus/keyboard drops to prevent flicker when tapping the mic.
  */
 class TypingFocusDebouncer(
-    private val debounceHideMs: Long = 400L
+    private val debounceHideMs: Long = 250L
 ) {
     var isTypingVisible: Boolean = false
         private set
     private var unfocusedSinceMs: Long? = null
 
-    fun evaluate(hasTypingSignal: Boolean, nowMs: Long): Boolean {
-        if (hasTypingSignal) {
+    fun evaluate(hasTypingSignal: Boolean, nowMs: Long, forceKeepVisible: Boolean = false): Boolean {
+        if (forceKeepVisible || hasTypingSignal) {
             unfocusedSinceMs = null
             isTypingVisible = true
             return true
@@ -35,6 +43,44 @@ class TypingFocusDebouncer(
             unfocusedSinceMs = null
         }
         return isTypingVisible
+    }
+
+    fun hideImmediately(): Boolean {
+        unfocusedSinceMs = null
+        isTypingVisible = false
+        return false
+    }
+
+    fun reset() {
+        unfocusedSinceMs = null
+        isTypingVisible = false
+    }
+}
+
+data class TypingTargetInfo(
+    val isVisible: Boolean,
+    val bounds: Rect? = null,
+    val packageName: String? = null
+)
+
+/**
+ * Pure helper evaluating whether an external editable field should display the floating mic.
+ */
+object StrictInputFocusEvaluator {
+    fun shouldShowMic(
+        isEditable: Boolean,
+        isEnabled: Boolean,
+        isVisibleToUser: Boolean,
+        isPassword: Boolean,
+        isOwnApp: Boolean,
+        hasExplicitUserActivation: Boolean,
+        imeWindowActive: Boolean,
+        isManualTypingNonEmpty: Boolean
+    ): Boolean {
+        if (isOwnApp) return false
+        if (!isEditable || !isEnabled || !isVisibleToUser || isPassword) return false
+        if (isManualTypingNonEmpty) return false
+        return hasExplicitUserActivation || imeWindowActive
     }
 }
 
@@ -64,12 +110,17 @@ class NotypeAccessibilityService : AccessibilityService() {
     )
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val focusDebouncer = TypingFocusDebouncer(debounceHideMs = 250L)
     private var pendingHideRunnable: Runnable? = null
+    private var lastExplicitActivationMs: Long = 0L
+    private var lastWindowPackage: String? = null
+    private var manualTypingNonEmpty: Boolean = false
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
-        evaluateTypingFocus()
+        focusDebouncer.reset()
+        publishTargetInfo(TypingTargetInfo(isVisible = false))
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -78,12 +129,71 @@ class NotypeAccessibilityService : AccessibilityService() {
         if (!pkg.isNullOrBlank() && pkg != packageName) {
             lastExternalPackage = pkg
         }
+        val now = System.currentTimeMillis()
         when (event.eventType) {
-            AccessibilityEvent.TYPE_VIEW_FOCUSED,
-            AccessibilityEvent.TYPE_VIEW_CLICKED,
-            AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED,
-            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
-            AccessibilityEvent.TYPE_WINDOWS_CHANGED -> evaluateTypingFocus()
+            AccessibilityEvent.TYPE_VIEW_CLICKED -> {
+                val src = event.source
+                val isEditableClick = src?.let { it.isEditable && it.isEnabled && !it.isPassword } == true
+                if (isEditableClick && pkg != packageName) {
+                    lastExplicitActivationMs = now
+                    val text = src?.text?.toString().orEmpty()
+                    val isHint = src?.isShowingHintTextCompat() == true && text == src.hintText?.toString()
+                    manualTypingNonEmpty = !isHint && text.isNotBlank()
+                }
+                evaluateTypingFocus(explicitEvent = true)
+            }
+            AccessibilityEvent.TYPE_VIEW_FOCUSED -> {
+                val src = event.source
+                val isEditableFocus = src?.let { it.isEditable && it.isEnabled && !it.isPassword } == true
+                if (isEditableFocus && pkg != packageName) {
+                    // Only treat focus as explicit if IME is active or user recently tapped in this window
+                    if (isImeWindowActive() || (now - lastExplicitActivationMs) < 1500L) {
+                        lastExplicitActivationMs = now
+                    }
+                    val text = src?.text?.toString().orEmpty()
+                    val isHint = src?.isShowingHintTextCompat() == true && text == src.hintText?.toString()
+                    manualTypingNonEmpty = !isHint && text.isNotBlank()
+                } else if (pkg != packageName) {
+                    manualTypingNonEmpty = false
+                }
+                evaluateTypingFocus(explicitEvent = false)
+            }
+            AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED -> {
+                val src = event.source
+                if (src != null && src.isEditable && pkg != packageName) {
+                    val text = src.text?.toString().orEmpty()
+                    val isHint = src.isShowingHintTextCompat() && text == src.hintText?.toString()
+                    manualTypingNonEmpty = !isHint && text.isNotBlank()
+                }
+                evaluateTypingFocus(explicitEvent = false)
+            }
+            AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> {
+                if (pkg != packageName && !isDictationBusy) {
+                    val afterText = event.text?.joinToString("").orEmpty()
+                    val src = event.source
+                    val isHint = src?.isShowingHintTextCompat() == true && afterText == src.hintText?.toString()
+                    manualTypingNonEmpty = !isHint && afterText.isNotBlank()
+                    if (manualTypingNonEmpty) {
+                        // Immediately step aside when user starts typing manually so Send button is clear
+                        pendingHideRunnable?.let { mainHandler.removeCallbacks(it) }
+                        pendingHideRunnable = null
+                        focusDebouncer.hideImmediately()
+                        publishTargetInfo(TypingTargetInfo(isVisible = false, packageName = pkg))
+                        return
+                    }
+                }
+                evaluateTypingFocus(explicitEvent = false)
+            }
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
+                if (pkg != null && pkg != lastWindowPackage && pkg != packageName) {
+                    // App/screen switched: require a fresh explicit tap/IME activation in the new screen
+                    lastWindowPackage = pkg
+                    lastExplicitActivationMs = 0L
+                    manualTypingNonEmpty = false
+                }
+                evaluateTypingFocus(explicitEvent = false)
+            }
+            AccessibilityEvent.TYPE_WINDOWS_CHANGED -> evaluateTypingFocus(explicitEvent = false)
         }
     }
 
@@ -94,46 +204,81 @@ class NotypeAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         pendingHideRunnable?.let { mainHandler.removeCallbacks(it) }
         pendingHideRunnable = null
-        isTypingFocused = false
-        onTypingFocusChanged?.invoke(false)
+        focusDebouncer.reset()
+        publishTargetInfo(TypingTargetInfo(isVisible = false))
         if (instance === this) instance = null
         super.onDestroy()
     }
 
-    private fun evaluateTypingFocus() {
+    private fun isImeWindowActive(): Boolean = runCatching {
+        val activePkg = rootInActiveWindow?.packageName?.toString()
+        if (activePkg == packageName) {
+            false
+        } else {
+            windows.any { win -> win.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD && win.isActive }
+        }
+    }.getOrDefault(false)
+
+    private fun publishTargetInfo(info: TypingTargetInfo) {
+        val prevVisible = isTypingFocused
+        isTypingFocused = info.isVisible
+        currentTargetInfo = info
+        if (prevVisible != info.isVisible) {
+            onTypingFocusChanged?.invoke(info.isVisible)
+        }
+        onTypingTargetChanged?.invoke(info)
+    }
+
+    private fun evaluateTypingFocus(explicitEvent: Boolean) {
+        val now = System.currentTimeMillis()
         val focusedNode = findFocusedEditableNode()
         val focusedPkg = focusedNode?.packageName?.toString()
-        val editableInExternalApp = focusedNode != null && focusedPkg != packageName
+        val imeActive = isImeWindowActive()
 
-        val hasExternalImeWindow = runCatching {
-            val activePkg = rootInActiveWindow?.packageName?.toString()
-            if (activePkg == packageName) {
-                false
-            } else {
-                windows.any { win ->
-                    win.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD && win.isActive ||
-                        win.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD
-                }
-            }
-        }.getOrDefault(false)
+        val nodeText = focusedNode?.text?.toString().orEmpty()
+        val nodeIsHint = focusedNode?.isShowingHintTextCompat() == true &&
+            nodeText == focusedNode.hintText?.toString()
+        val isNonEmpty = focusedNode != null && !nodeIsHint && nodeText.isNotBlank()
+        if (focusedNode != null) {
+            manualTypingNonEmpty = isNonEmpty
+        }
 
-        val typingNow = editableInExternalApp || hasExternalImeWindow
-        if (typingNow) {
+        val hasExplicit = explicitEvent || (now - lastExplicitActivationMs) < 1200L
+        val hasSignal = focusedNode != null && StrictInputFocusEvaluator.shouldShowMic(
+            isEditable = focusedNode.isEditable,
+            isEnabled = focusedNode.isEnabled,
+            isVisibleToUser = focusedNode.isVisibleToUser,
+            isPassword = focusedNode.isPassword,
+            isOwnApp = focusedPkg == packageName,
+            hasExplicitUserActivation = hasExplicit,
+            imeWindowActive = imeActive,
+            isManualTypingNonEmpty = manualTypingNonEmpty
+        )
+
+        val forceKeep = isDictationBusy
+        val visible = focusDebouncer.evaluate(hasSignal, now, forceKeepVisible = forceKeep)
+        if (visible) {
             pendingHideRunnable?.let { mainHandler.removeCallbacks(it) }
             pendingHideRunnable = null
-            if (!isTypingFocused) {
-                isTypingFocused = true
-                onTypingFocusChanged?.invoke(true)
+            val bounds = if (focusedNode != null) {
+                Rect().also { focusedNode.getBoundsInScreen(it) }.takeIf { !it.isEmpty }
+            } else {
+                currentTargetInfo.bounds
             }
+            publishTargetInfo(TypingTargetInfo(isVisible = true, bounds = bounds, packageName = focusedPkg ?: lastExternalPackage))
         } else {
             if (isTypingFocused && pendingHideRunnable == null) {
                 val hideTask = Runnable {
                     pendingHideRunnable = null
-                    isTypingFocused = false
-                    onTypingFocusChanged?.invoke(false)
+                    val stillVisible = focusDebouncer.evaluate(false, System.currentTimeMillis(), forceKeepVisible = isDictationBusy)
+                    if (!stillVisible) {
+                        publishTargetInfo(TypingTargetInfo(isVisible = false, packageName = focusedPkg))
+                    }
                 }
                 pendingHideRunnable = hideTask
-                mainHandler.postDelayed(hideTask, 400L)
+                mainHandler.postDelayed(hideTask, 260L)
+            } else if (!isTypingFocused) {
+                publishTargetInfo(TypingTargetInfo(isVisible = false, packageName = focusedPkg))
             }
         }
     }
@@ -307,6 +452,16 @@ class NotypeAccessibilityService : AccessibilityService() {
             private set
 
         @Volatile
+        var currentTargetInfo: TypingTargetInfo = TypingTargetInfo(isVisible = false)
+            private set
+
+        @Volatile
+        var isDictationBusy: Boolean = false
+
+        @Volatile
         var onTypingFocusChanged: ((Boolean) -> Unit)? = null
+
+        @Volatile
+        var onTypingTargetChanged: ((TypingTargetInfo) -> Unit)? = null
     }
 }

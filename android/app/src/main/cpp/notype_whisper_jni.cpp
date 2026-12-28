@@ -55,8 +55,8 @@ Java_com_ikykalok_notype_offline_WhisperCppLib_nativeDetectLanguage(
 JNIEXPORT jint JNICALL
 Java_com_ikykalok_notype_offline_WhisperCppLib_nativeFullTranscribe(
         JNIEnv *env, jobject /*thiz*/, jlong contextPtr, jint numThreads, jfloatArray audioData,
-        jstring languageStr, jboolean translate, jboolean tdrzEnable, jboolean tokenTimestamps,
-        jboolean vadEnable, jstring vadModelPathStr,
+        jstring languageStr, jstring initialPromptStr, jboolean translate, jboolean tdrzEnable,
+        jboolean tokenTimestamps, jboolean vadEnable, jstring vadModelPathStr,
         jfloat vadThreshold, jint vadMinSpeechMs, jint vadMinSilenceMs,
         jfloat vadMaxSpeechS, jint vadSpeechPadMs) {
     auto *ctx = reinterpret_cast<struct whisper_context *>(contextPtr);
@@ -66,6 +66,7 @@ Java_com_ikykalok_notype_offline_WhisperCppLib_nativeFullTranscribe(
     jsize nSamples = env->GetArrayLength(audioData);
 
     const char *langChars = languageStr ? env->GetStringUTFChars(languageStr, nullptr) : nullptr;
+    const char *promptChars = initialPromptStr ? env->GetStringUTFChars(initialPromptStr, nullptr) : nullptr;
     const char *vadPathChars = vadModelPathStr ? env->GetStringUTFChars(vadModelPathStr, nullptr) : nullptr;
 
     struct whisper_full_params params = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
@@ -73,15 +74,24 @@ Java_com_ikykalok_notype_offline_WhisperCppLib_nativeFullTranscribe(
     params.translate = (translate == JNI_TRUE);
     params.tdrz_enable = (tdrzEnable == JNI_TRUE);
     params.token_timestamps = (tokenTimestamps == JNI_TRUE);
-    params.no_context = false;
+    params.no_timestamps = (tokenTimestamps == JNI_FALSE);
+    // Avoid stale hallucination carry-over on short single-utterance dictations (< 20s)
+    params.no_context = (nSamples < 16000 * 20);
     params.single_segment = false;
     params.print_progress = false;
     params.print_realtime = false;
     params.print_special = false;
     params.print_timestamps = false;
+    params.suppress_blank = true;
+    params.temperature = 0.0f;
+    params.temperature_inc = 0.2f;
     params.entropy_thold = 2.4f;
     params.logprob_thold = -1.0f;
     params.no_speech_thold = 0.6f;
+
+    if (promptChars && promptChars[0] != '\0') {
+        params.initial_prompt = promptChars;
+    }
 
     if (langChars && langChars[0] != '\0') {
         params.language = langChars;
@@ -105,6 +115,7 @@ Java_com_ikykalok_notype_offline_WhisperCppLib_nativeFullTranscribe(
     int rc = whisper_full(ctx, params, samples, nSamples);
 
     if (langChars) env->ReleaseStringUTFChars(languageStr, langChars);
+    if (promptChars) env->ReleaseStringUTFChars(initialPromptStr, promptChars);
     if (vadPathChars) env->ReleaseStringUTFChars(vadModelPathStr, vadPathChars);
     env->ReleaseFloatArrayElements(audioData, samples, JNI_ABORT);
     return rc;
