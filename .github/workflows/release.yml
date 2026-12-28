@@ -1,4 +1,4 @@
-name: Notype Multi-Platform Release
+name: Notype Android Release
 
 on:
   push:
@@ -7,19 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version_override:
-        description: "Optional SemVer override (e.g., 1.0.1); defaults to VERSION file"
+        description: "Optional SemVer override (e.g., 1.0.3); defaults to VERSION file"
         required: false
         type: string
-      build_macos:
-        description: "Also build macOS Universal DMG (manual opt-in)"
-        required: false
-        default: false
-        type: boolean
-      build_linux:
-        description: "Also build Linux .deb (manual opt-in)"
-        required: false
-        default: false
-        type: boolean
 
 permissions:
   contents: write
@@ -53,7 +43,7 @@ jobs:
           elif [ -f VERSION ]; then
             RAW="$(cat VERSION)"
           else
-            RAW="1.0.1"
+            RAW="1.0.3"
           fi
           VERSION="$(printf '%s' "$RAW" | tr -d '[:space:]' | sed 's/^[vV]//')"
           if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -184,148 +174,10 @@ jobs:
           path: release-assets/Notype-v*.apk
           if-no-files-found: error
 
-  build-windows:
-    name: Build Windows Executable
-    needs: prepare
-    runs-on: windows-latest
-    timeout-minutes: 25
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-
-      - name: Install Python dependencies
-        run: |
-          python -m pip install -r Windows/requirements.txt
-          python -m pip install "pyinstaller>=6,<7"
-
-      - name: Run Windows compile check and unit tests
-        run: |
-          python -m compileall -q Windows
-          python -m unittest discover -s Windows -p "test_*.py"
-
-      - name: Package Windows executable
-        run: ./Windows/build.ps1
-
-      - name: Stage Windows deliverable
-        env:
-          VERSION: ${{ needs.prepare.outputs.version }}
-        run: |
-          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
-          Copy-Item -LiteralPath "Windows/dist/Notype-Windows.exe" -Destination "release-assets/Notype-v$($env:VERSION)-Windows.exe" -Force
-
-      - name: Upload Windows executable artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: notype-windows
-          path: release-assets/Notype-v*-Windows.exe
-          if-no-files-found: error
-
-  build-macos:
-    name: Build macOS DMG
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_macos }}
-    needs: prepare
-    runs-on: macos-15-intel
-    timeout-minutes: 30
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Stamp Info.plist version
-        run: |
-          plutil -replace CFBundleShortVersionString -string "${{ needs.prepare.outputs.version }}" Info.plist
-          plutil -replace CFBundleVersion -string "${{ github.run_number }}" Info.plist
-          plutil -replace NotypeBuildTag -string "${{ needs.prepare.outputs.tag }}" Info.plist
-
-      - name: Run Swift typecheck, tests, and repo validation
-        run: make check
-
-      - name: Install DMG packaging tools
-        run: |
-          if brew tap | grep -qx 'aws/tap'; then
-            brew untap aws/tap
-          fi
-          brew install create-dmg fileicon
-
-      - name: Build universal macOS app and verify zero Homebrew dylibs
-        run: |
-          make ARCH=universal APP_NAME=Notype BUNDLE_ID=com.ikykalok.notype CODESIGN_IDENTITY="-"
-          BINARY="build/Notype.app/Contents/MacOS/Notype"
-          test -x "$BINARY" || { echo "::error::Built macOS binary missing"; exit 1; }
-          otool -L "$BINARY"
-          if otool -L "$BINARY" | grep -E '/opt/homebrew|/usr/local'; then
-            echo "::error::Binary links against non-system Homebrew/usr-local dylibs"
-            exit 1
-          fi
-
-      - name: Package and sign DMG
-        env:
-          VERSION: ${{ needs.prepare.outputs.version }}
-        run: |
-          make dmg ARCH=universal APP_NAME=Notype BUNDLE_ID=com.ikykalok.notype CODESIGN_IDENTITY="-"
-          codesign --force --sign - "build/Notype.dmg"
-          mkdir -p release-assets
-          mv "build/Notype.dmg" "release-assets/Notype-v${VERSION}-macOS.dmg"
-
-      - name: Upload macOS DMG artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: notype-macos
-          path: release-assets/Notype-v*-macOS.dmg
-          if-no-files-found: error
-
-  build-linux:
-    name: Build Linux .deb
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_linux }}
-    needs: prepare
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Install GTK4, audio, and Debian packaging tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libgtk-4-dev libasound2-dev libdbus-1-dev dpkg-dev xz-utils
-          rustup toolchain install stable --profile minimal
-          rustup default stable
-
-      - name: Run Rust unit tests
-        working-directory: linux
-        run: cargo test --locked --no-default-features
-
-      - name: Build release binary and Debian package
-        working-directory: linux
-        env:
-          VERSION: ${{ needs.prepare.outputs.version }}
-        run: |
-          cargo build --locked --release
-          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
-          python3 packaging/deb.py
-          DEB_FILE="$(find dist -maxdepth 1 -name '*.deb' | head -n 1)"
-          test -n "$DEB_FILE" && test -s "$DEB_FILE" || { echo "::error::Linux .deb package missing"; exit 1; }
-          mkdir -p ../release-assets
-          cp "$DEB_FILE" "../release-assets/Notype-v${VERSION}-Linux.deb"
-
-      - name: Upload Linux .deb artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: notype-linux
-          path: release-assets/Notype-v*-Linux.deb
-          if-no-files-found: error
-
   publish-release:
     name: Publish GitHub Release
-    if: ${{ always() && needs.prepare.result == 'success' && needs.build-android.result == 'success' && needs.build-windows.result == 'success' && (needs.build-macos.result == 'success' || needs.build-macos.result == 'skipped') && (needs.build-linux.result == 'success' || needs.build-linux.result == 'skipped') }}
-    needs: [prepare, build-android, build-windows, build-macos, build-linux]
+    if: ${{ always() && needs.prepare.result == 'success' && needs.build-android.result == 'success' }}
+    needs: [prepare, build-android]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -344,7 +196,7 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           mkdir -p final-assets
-          find release-staging -type f \( -name '*.apk' -o -name '*.exe' -o -name '*.dmg' -o -name '*.deb' \) -exec cp {} final-assets/ \;
+          find release-staging -type f -name '*.apk' -exec cp {} final-assets/ \;
           ls -lh final-assets/
           python3 scripts/extract_release_notes.py \
             --version "$VERSION" \
@@ -358,16 +210,9 @@ jobs:
           TAG: ${{ needs.prepare.outputs.tag }}
           RELEASE_TITLE: ${{ needs.prepare.outputs.release_title }}
         run: |
-          ASSETS=()
           APK="final-assets/Notype-v${VERSION}.apk"
-          EXE="final-assets/Notype-v${VERSION}-Windows.exe"
-          DMG="final-assets/Notype-v${VERSION}-macOS.dmg"
-          DEB="final-assets/Notype-v${VERSION}-Linux.deb"
-
-          test -s "$APK" && ASSETS+=("${APK}#Notype v${VERSION}.apk")
-          test -s "$EXE" && ASSETS+=("${EXE}#Notype v${VERSION} Windows.exe")
-          if [ -s "$DMG" ]; then ASSETS+=("${DMG}#Notype v${VERSION} macOS.dmg"); fi
-          if [ -s "$DEB" ]; then ASSETS+=("${DEB}#Notype v${VERSION} Linux.deb"); fi
+          test -s "$APK" || { echo "::error::APK missing in final-assets"; exit 1; }
+          ASSETS=("${APK}#Notype v${VERSION}.apk")
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release edit "$TAG" \

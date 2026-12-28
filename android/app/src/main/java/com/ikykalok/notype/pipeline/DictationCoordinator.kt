@@ -42,7 +42,8 @@ data class PipelineResult(
     val warning: String? = null,
     val pressEnterAfterInsert: Boolean = false,
     val usedFallbackModel: Boolean = false,
-    val runLogId: String
+    val runLogId: String,
+    val undoLastDictation: Boolean = false
 )
 
 /**
@@ -69,6 +70,20 @@ class DictationCoordinator(
     private val pressEnterTrailingRegex = Regex(
         "(?i)(?:^|[ \\t\\r\\n,;:\\-]+)press[ \\t\\r\\n]+enter[\\s\\p{P}]*$"
     )
+
+    fun prewarmActiveHost() {
+        val settings = settingsRepository.current
+        if (settings.sttEngineMode != SttEngineMode.API_PROVIDER) return
+        // Fire async DNS+TLS warm-up without blocking caller
+        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+            runCatching {
+                resolveSttProvider(settings.activeSttProviderId)?.let { client.prewarmHost(it.baseUrl) }
+                if (settings.splitProvidersEnabled) {
+                    resolveLlmProvider(settings.activeLlmProviderId)?.let { client.prewarmHost(it.baseUrl) }
+                }
+            }
+        }
+    }
 
     suspend fun transcribeWavFileOnly(wavFile: File): String = withContext(Dispatchers.IO) {
         val settings = settingsRepository.current
@@ -101,7 +116,8 @@ class DictationCoordinator(
         snapshot: DictationContextSnapshot,
         modeOverride: DictationMode? = null,
         preserveExactOverride: Boolean? = null,
-        editCommandOverride: String? = null
+        editCommandOverride: String? = null,
+        smartModeOverride: com.ikykalok.notype.data.SmartDictationMode? = null
     ): PipelineResult = withContext(Dispatchers.IO) {
         val settings = settingsRepository.current
         val sttProvider = resolveSttProvider(settings.activeSttProviderId)
@@ -174,6 +190,7 @@ class DictationCoordinator(
             modeOverride = modeOverride,
             preserveExactOverride = preserveExactOverride,
             editCommandOverride = editCommandOverride,
+            smartModeOverride = smartModeOverride,
             retainedAudioPath = retainedAudioPath,
             sttModelLabel = sttModelLabel,
             llmProvider = effectiveLlmProvider
@@ -186,7 +203,8 @@ class DictationCoordinator(
         snapshot: DictationContextSnapshot,
         modeOverride: DictationMode? = null,
         preserveExactOverride: Boolean? = null,
-        editCommandOverride: String? = null
+        editCommandOverride: String? = null,
+        smartModeOverride: com.ikykalok.notype.data.SmartDictationMode? = null
     ): PipelineResult = withContext(Dispatchers.IO) {
         val settings = settingsRepository.current
         val llmProvider = resolveLlmProvider(
@@ -199,6 +217,7 @@ class DictationCoordinator(
             modeOverride = modeOverride,
             preserveExactOverride = preserveExactOverride,
             editCommandOverride = editCommandOverride,
+            smartModeOverride = smartModeOverride,
             retainedAudioPath = null,
             sttModelLabel = "streaming/on-device",
             llmProvider = llmProvider
@@ -330,15 +349,24 @@ class DictationCoordinator(
         modeOverride: DictationMode?,
         preserveExactOverride: Boolean?,
         editCommandOverride: String?,
+        smartModeOverride: com.ikykalok.notype.data.SmartDictationMode? = null,
         retainedAudioPath: String?,
         sttModelLabel: String,
         llmProvider: ApiProviderEntity?
     ): PipelineResult {
         val settings = settingsRepository.current
         val selected = snapshot.selectedText?.takeIf { it.isNotBlank() }
+        val resolvedSmartMode = smartModeOverride ?: PerAppModeMemory.resolveMode(
+            packageName = snapshot.targetPackage,
+            perAppAutoModeEnabled = settings.perAppAutoModeEnabled,
+            perAppMapJson = settings.perAppModeMapJson,
+            fallbackMode = settings.activeSmartMode
+        )
         val mode = modeOverride ?: when {
             selected != null -> DictationMode.EDIT_AUTO
-            settings.translationMode && settings.outputLanguage.isNotBlank() -> DictationMode.TRANSLATE
+            resolvedSmartMode == com.ikykalok.notype.data.SmartDictationMode.ASSISTANT -> DictationMode.ASSISTANT
+            resolvedSmartMode == com.ikykalok.notype.data.SmartDictationMode.TRANSLATE ||
+                (settings.translationMode && settings.outputLanguage.isNotBlank()) -> DictationMode.TRANSLATE
             else -> DictationMode.DICTATE
         }
         val isEdit = (mode == DictationMode.EDIT_AUTO || mode == DictationMode.EDIT_MANUAL) && selected != null
@@ -349,7 +377,25 @@ class DictationCoordinator(
             rawTranscript.trim() to false
         }
 
-        val vocabAppliedRaw = VocabularyEngine.applyReplacements(strippedTranscript, settings.customVocabulary)
+        val cmdResult = if (!isEdit && mode != DictationMode.ASSISTANT) {
+            SpokenCommandProcessor.apply(strippedTranscript, settings.spokenCommandsEnabled)
+        } else {
+            SpokenCommandProcessor.Result(strippedTranscript)
+        }
+        if (cmdResult.undoLastDictation) {
+            return PipelineResult(
+                finalText = "",
+                rawTranscript = rawTranscript.trim(),
+                mode = mode,
+                statusMessage = "Undo last dictation",
+                pressEnterAfterInsert = false,
+                usedFallbackModel = false,
+                runLogId = "",
+                undoLastDictation = true
+            )
+        }
+
+        val vocabAppliedRaw = VocabularyEngine.applyReplacements(cmdResult.text, settings.customVocabulary)
         val exact = preserveExactOverride ?: settings.preserveExactWording
 
         var finalText = vocabAppliedRaw
@@ -452,12 +498,17 @@ class DictationCoordinator(
                     statusMessage = "Verbatim translation fallback"
                 }
             }
+        } else if (resolvedSmartMode.skipsLlm) {
+            finalText = TurboLocalPolisher.polish(vocabAppliedRaw)
+            statusMessage = "Turbo instant (<5ms)"
         } else if (llmProvider != null) {
             val vocabTerms = VocabularyEngine.uniqueTerms(settings.customVocabulary)
             val contextStr = if (settings.contextAwareCleanup) snapshot.nearbyText else ""
             val useHinglish = settings.romanScriptHindi ||
-                settings.transcriptionLanguage.equals("hinglish", ignoreCase = true)
-            val systemPrompt = CleanupPromptBuilder.buildCleanupSystemPrompt(
+                settings.transcriptionLanguage.equals("hinglish", ignoreCase = true) ||
+                resolvedSmartMode == com.ikykalok.notype.data.SmartDictationMode.CHAT_HINGLISH
+            val systemPrompt = CleanupPromptBuilder.buildSmartModeSystemPrompt(
+                mode = resolvedSmartMode,
                 customSystemPrompt = settings.customCleanupPrompt,
                 outputLanguage = settings.outputLanguage,
                 dictationLanguageName = NotypeLanguages.nameForCode(settings.transcriptionLanguage),

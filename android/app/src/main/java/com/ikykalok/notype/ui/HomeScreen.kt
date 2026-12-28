@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,7 +21,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Mic
@@ -32,8 +35,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -43,16 +48,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.ikykalok.notype.data.DictationMode
+import com.ikykalok.notype.data.SmartDictationMode
 import com.ikykalok.notype.data.SttEngineMode
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Description
-import androidx.compose.material3.TextButton
+import com.ikykalok.notype.service.NotypeAccessibilityService
 import com.ikykalok.notype.ui.components.NotypeWaveformBars
 import com.ikykalok.notype.ui.theme.NotypeAmber
 import com.ikykalok.notype.ui.theme.NotypeColors
@@ -77,8 +82,10 @@ fun HomeScreen(
     val homeMode by viewModel.homeMode.collectAsState()
     val liveStreamingText by viewModel.liveStreamingText.collectAsState()
     val assistantResponse by viewModel.assistantResponse.collectAsState()
+    val speedStats by viewModel.speedStats.collectAsState()
 
     var tapLocked by remember { mutableStateOf(false) }
+    var testAutoShowText by remember { mutableStateOf("") }
 
     val sttLabel = when (settings.sttEngineMode) {
         SttEngineMode.ANDROID_ON_DEVICE -> "On-Device Speech"
@@ -157,17 +164,21 @@ fun HomeScreen(
                     barSpacing = 5.dp
                 )
 
-                // Mode chips (Dictate / Translate / Assistant) matching Notype pill style
+                // 8 Smart Dictation Modes (horizontal scrollable pills)
                 Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    listOf(
-                        DictationMode.DICTATE to "Dictate",
-                        DictationMode.TRANSLATE to if (settings.outputLanguage.isNotBlank()) "→${settings.outputLanguage}" else "Translate",
-                        DictationMode.ASSISTANT to "Assistant"
-                    ).forEach { (mode, label) ->
-                        val active = homeMode == mode
+                    SmartDictationMode.entries.forEach { mode ->
+                        val active = settings.activeSmartMode == mode
+                        val label = if (mode == SmartDictationMode.TRANSLATE && settings.outputLanguage.isNotBlank()) {
+                            "→${settings.outputLanguage}"
+                        } else {
+                            mode.shortBadge
+                        }
                         Box(
                             modifier = Modifier
                                 .clip(CircleShape)
@@ -176,7 +187,7 @@ fun HomeScreen(
                                     else MaterialTheme.colorScheme.surfaceVariant
                                 )
                                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
-                                .clickable { viewModel.setHomeMode(mode) }
+                                .clickable { viewModel.setSmartMode(mode) }
                                 .padding(horizontal = 12.dp, vertical = 5.dp)
                         ) {
                             Text(
@@ -187,6 +198,14 @@ fun HomeScreen(
                             )
                         }
                     }
+                }
+
+                if (speedStats.totalDictations > 0) {
+                    Text(
+                        text = "${speedStats.totalWords} words · ~${speedStats.estimatedMinutesSaved} min saved this week",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
 
                 if (dictationState == DictationUiState.RECORDING && liveStreamingText.isNotBlank()) {
@@ -424,6 +443,44 @@ fun HomeScreen(
                         }
                     }
                 }
+
+                // Live Smart Auto-Show Mic Status Strip & 2-Second Test Box
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = if (status.isAccessibilityEnabled) "Accessibility: Active" else "Accessibility: Off",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (status.isAccessibilityEnabled) MaterialTheme.colorScheme.primary else NotypeColors.Red
+                    )
+                    Text("·", style = MaterialTheme.typography.labelSmall)
+                    Text(
+                        text = if (status.hasMicPermission) "Mic: Granted" else "Mic: Needed",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (status.hasMicPermission) MaterialTheme.colorScheme.primary else NotypeColors.Red
+                    )
+                    if (!status.isBatteryOptimizationIgnored) {
+                        Text("·", style = MaterialTheme.typography.labelSmall)
+                        Text(
+                            text = "Battery Restricted",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = NotypeAmber
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = testAutoShowText,
+                    onValueChange = { testAutoShowText = it },
+                    placeholder = { Text("Tap here to test Auto-Show Mic") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { focusState ->
+                            NotypeAccessibilityService.setTestBoxFocused(focusState.isFocused)
+                        }
+                )
             }
         }
     }

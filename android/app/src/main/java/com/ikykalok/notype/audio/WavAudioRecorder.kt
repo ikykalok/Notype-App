@@ -146,7 +146,8 @@ class WavAudioRecorder(private val context: Context) {
             val pcm = bytes.copyOfRange(WAV_HEADER_SIZE, bytes.size)
             val samples = VoiceActivityDetector.littleEndianBytesToShorts(pcm)
             val trimmed = VoiceActivityDetector.trimSilence(samples, SAMPLE_RATE)
-            if (trimmed.isEmpty()) {
+            // Auto-skip silent taps (< 150ms speech at 16 kHz = 2400 samples)
+            if (trimmed.size < 2400) {
                 file.delete()
                 return null
             }

@@ -55,11 +55,13 @@ target_compile_definitions(
 )
 
 if (NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
-    target_compile_options(notype_whisper PRIVATE -O3 -DNDEBUG -fvisibility=hidden -ffunction-sections -fdata-sections)
+    target_compile_options(notype_whisper PRIVATE -O3 -DNDEBUG -fvisibility=hidden -fno-math-errno -ffunction-sections -fdata-sections)
     target_link_options(notype_whisper PRIVATE -Wl,--gc-sections)
 endif()
 
-if (ANDROID_ABI STREQUAL "armeabi-v7a")
+if (ANDROID_ABI STREQUAL "arm64-v8a")
+    target_compile_options(notype_whisper PRIVATE -march=armv8.2-a+fp16+dotprod)
+elseif (ANDROID_ABI STREQUAL "armeabi-v7a")
     target_compile_options(notype_whisper PRIVATE -mfpu=neon-vfpv4)
 endif()
 

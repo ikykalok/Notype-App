@@ -4,6 +4,15 @@ All notable changes to Notype are documented here. This project follows [Semanti
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-29
+
+### Changed, Added & Fixed
+
+- Transitioned repository and GitHub Actions CI to 100% Android-only (`com.ikykalok.notype`).
+- Rebuilt Auto-Show Floating Mic directly inside `NotypeAccessibilityService` via `TYPE_ACCESSIBILITY_OVERLAY` + `SmartInputDetector` dual-signal IME/editable detection, eliminating Android 14/15/16 background foreground-service blocks, with live status strip, battery-exemption shortcut, and in-app test box.
+- Added 8 Smart Dictation Modes (`Turbo`, `Chat / Hinglish`, `Clean`, `Professional`, `Bullets`, `Code`, `Translate`, `Assistant`), Per-App Auto-Mode Memory, Spoken Punctuation/Undo Commands, 3s Undo / 6s Paste Again pills, and local weekly time-saved stats.
+- Added async TLS/HTTP2 host pre-warming on recording start, `<150ms` silent-tap auto-skip, `whisper.cpp` Flash Attention + ARM64 `armv8.2-a+fp16+dotprod` flags, and bounded `max_tokens`.
+
 ## [1.0.2] - 2026-12-29
 
 ### Fixed & Improved

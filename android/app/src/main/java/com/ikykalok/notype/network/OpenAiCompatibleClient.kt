@@ -278,6 +278,28 @@ class OpenAiCompatibleClient(
         }
     }
 
+    /**
+     * Fires a lightweight background TLS/HTTP2 socket preconnect to the active API host so
+     * the connection is already warm by the time the user finishes speaking.
+     */
+    fun prewarmHost(baseUrl: String) {
+        val validation = ProviderUrlValidator.normalizePreservingPath(baseUrl)
+        if (!validation.isValid) return
+        val normalized = validation.normalizedUrl
+        if (!normalized.startsWith("http://") && !normalized.startsWith("https://")) return
+        val req = Request.Builder()
+            .url(normalized)
+            .head()
+            .header("User-Agent", USER_AGENT)
+            .build()
+        client.newCall(req).enqueue(object : okhttp3.Callback {
+            override fun onFailure(call: okhttp3.Call, e: java.io.IOException) = Unit
+            override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                response.close()
+            }
+        })
+    }
+
     suspend fun chatCompletion(
         baseUrl: String,
         apiKey: String,
@@ -351,9 +373,14 @@ class OpenAiCompatibleClient(
         includeExtras: Boolean
     ): JsonObject {
         val lower = model.lowercase()
+        val inputChars = messages.sumOf { it.content.length }
+        val boundedTokens = ((inputChars / 2.2) + 96).toInt().coerceIn(160, 2048)
         return buildJsonObject {
             put("model", model)
             put("temperature", temperature)
+            if (!lower.contains("gpt-oss")) {
+                put("max_tokens", boundedTokens)
+            }
             if (includeExtras) {
                 when {
                     lower.contains("gpt-oss") -> {

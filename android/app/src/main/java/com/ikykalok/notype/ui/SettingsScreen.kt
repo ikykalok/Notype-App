@@ -70,6 +70,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -124,6 +125,7 @@ fun SettingsScreen(
     var showAllOfflineModels by remember { mutableStateOf(false) }
     var showAdvancedSettings by remember { mutableStateOf(false) }
     var showDiagnostics by remember { mutableStateOf(false) }
+    var testAutoShowText by remember { mutableStateOf("") }
 
     val importBinLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
@@ -469,6 +471,53 @@ fun SettingsScreen(
                 }
             }
 
+            // Live Smart Auto-Show Mic Status + Battery Optimization + 2-Second Test Box
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (status.isAccessibilityEnabled) "Accessibility: Active" else "Accessibility: Tap to Enable",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (status.isAccessibilityEnabled) MaterialTheme.colorScheme.primary else NotypeColors.Red,
+                    modifier = Modifier.clickable(enabled = !status.isAccessibilityEnabled) { onOpenAccessibilitySettings() }
+                )
+                Text("·", style = MaterialTheme.typography.labelSmall)
+                Text(
+                    text = if (status.hasMicPermission) "Mic: Granted" else "Mic: Needed",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (status.hasMicPermission) MaterialTheme.colorScheme.primary else NotypeColors.Red
+                )
+                Text("·", style = MaterialTheme.typography.labelSmall)
+                Text(
+                    text = if (status.isBatteryOptimizationIgnored) "Battery: Unrestricted" else "Battery: Exempt",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (status.isBatteryOptimizationIgnored) MaterialTheme.colorScheme.primary else NotypeColors.Red,
+                    modifier = Modifier.clickable(enabled = !status.isBatteryOptimizationIgnored) {
+                        runCatching {
+                            val intent = Intent(
+                                android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                Uri.parse("package:${context.packageName}")
+                            )
+                            context.startActivity(intent)
+                        }
+                    }
+                )
+            }
+
+            OutlinedTextField(
+                value = testAutoShowText,
+                onValueChange = { testAutoShowText = it },
+                placeholder = { Text("Tap here to test Auto-Show Mic") },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { focusState ->
+                        com.ikykalok.notype.service.NotypeAccessibilityService.setTestBoxFocused(focusState.isFocused)
+                    }
+            )
+
             OutlinedButton(onClick = onOpenImeSettings, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Default.Keyboard, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
@@ -641,6 +690,24 @@ fun SettingsScreen(
                                 )
                             }
                         }
+                        SettingSwitch(
+                            title = "Hide Mic While Typing Manually",
+                            subtitle = "Optional: step aside while typing characters manually",
+                            checked = settings.hideMicWhileTypingManually,
+                            onCheckedChange = { v -> viewModel.updateSettings { it.copy(hideMicWhileTypingManually = v) } }
+                        )
+                        SettingSwitch(
+                            title = "Per-App Auto-Mode Memory",
+                            subtitle = "Remember your preferred dictation mode for WhatsApp, Gmail, Notes, etc.",
+                            checked = settings.perAppAutoModeEnabled,
+                            onCheckedChange = { v -> viewModel.updateSettings { it.copy(perAppAutoModeEnabled = v) } }
+                        )
+                        SettingSwitch(
+                            title = "Spoken Punctuation & Undo Commands",
+                            subtitle = "Say \"new line\", \"new paragraph\", or \"scratch that\" (works offline too)",
+                            checked = settings.spokenCommandsEnabled,
+                            onCheckedChange = { v -> viewModel.updateSettings { it.copy(spokenCommandsEnabled = v) } }
+                        )
                         SettingSwitch(
                             title = "VAD Silence Trimming",
                             subtitle = "Trim dead silence before transcription",

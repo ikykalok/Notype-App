@@ -334,6 +334,48 @@ enum class OverlayVisibilityMode(val label: String) {
     ALWAYS_VISIBLE("Always on screen")
 }
 
+/**
+ * 8 Smart Dictation Modes surfaced across Home, Voice Keyboard, and Floating Mic.
+ */
+enum class SmartDictationMode(
+    val id: String,
+    val label: String,
+    val shortBadge: String,
+    val description: String,
+    val skipsLlm: Boolean = false
+) {
+    TURBO("turbo", "Turbo", "⚡ Turbo", "Instant STT + <5ms local polish (zero LLM delay)", skipsLlm = true),
+    CHAT_HINGLISH("chat_hinglish", "Chat / Hinglish", "💬 Chat", "Casual tone + smooth Roman Hinglish for messaging"),
+    CLEAN("clean", "Clean", "✨ Clean", "Balanced grammar, punctuation & context-aware cleanup"),
+    PROFESSIONAL("professional", "Professional", "👔 Pro", "Crisp, polite emails & formal structure"),
+    BULLETS("bullets", "Bullets", "📝 Bullets", "Structured Markdown bullet points & action items"),
+    CODE("code", "Code & Prompt", "💻 Code", "Preserves camelCase, snake_case, paths & CLI flags"),
+    TRANSLATE("translate", "Translate", "🌍 Translate", "Speak in any language & output in target language"),
+    ASSISTANT("assistant", "Assistant", "🤖 Ask", "Spoken instruction or question answered directly");
+
+    companion object {
+        fun fromId(id: String?): SmartDictationMode =
+            entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: CLEAN
+
+        fun defaultForPackage(pkg: String?): SmartDictationMode {
+            val low = pkg?.lowercase().orEmpty()
+            return when {
+                low.contains("whatsapp") || low.contains("telegram") ||
+                    low.contains("instagram") || low.contains("messaging") ||
+                    low.contains("sms") || low.contains("discord") -> CHAT_HINGLISH
+                low.contains("gmail") || low.contains("outlook") ||
+                    low.contains("mail") || low.contains("slack") ||
+                    low.contains("teams") -> PROFESSIONAL
+                low.contains("keep") || low.contains("notes") ||
+                    low.contains("notion") || low.contains("obsidian") -> BULLETS
+                low.contains("termux") || low.contains("github") ||
+                    low.contains("vscode") || low.contains("studio") -> CODE
+                else -> CLEAN
+            }
+        }
+    }
+}
+
 data class LanguageOption(val code: String, val name: String)
 
 object NotypeLanguages {
@@ -505,7 +547,12 @@ data class AppSettings(
     val offlineHybridLlm: Boolean = false,
     val offlineTdrzEnabled: Boolean = false,
     val offlineIdleUnloadSeconds: Int = 300,
-    val interleavedBatching: Boolean = true
+    val interleavedBatching: Boolean = true,
+    val activeSmartMode: SmartDictationMode = SmartDictationMode.CLEAN,
+    val hideMicWhileTypingManually: Boolean = false,
+    val perAppAutoModeEnabled: Boolean = true,
+    val perAppModeMapJson: String = "{}",
+    val spokenCommandsEnabled: Boolean = true
 )
 
 @Serializable

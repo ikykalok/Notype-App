@@ -674,6 +674,30 @@ class NotypeImeService : InputMethodService() {
                     }
                 }
 
+                // 8 Smart Dictation Modes quick strip
+                val imeSettings by container.settingsRepository.settings.collectAsState()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    com.ikykalok.notype.data.SmartDictationMode.entries.forEach { mode ->
+                        ImeChip(
+                            label = mode.shortBadge,
+                            active = imeSettings.activeSmartMode == mode,
+                            onClick = {
+                                container.settingsRepository.update {
+                                    it.copy(
+                                        activeSmartMode = mode,
+                                        translationMode = (mode == com.ikykalok.notype.data.SmartDictationMode.TRANSLATE)
+                                    )
+                                }
+                            }
+                        )
+                    }
+                }
+
                 // Contextual Edit Mode strip when text is selected
                 AnimatedVisibility(visible = selectedText != null) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

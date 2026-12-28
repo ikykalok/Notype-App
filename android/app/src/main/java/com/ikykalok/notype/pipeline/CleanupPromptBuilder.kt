@@ -265,4 +265,41 @@ Return only the response text ready to read, copy, or insert."""
         "Key Decisions" to "List the concrete decisions made in this meeting.",
         "Follow-up Email" to "Draft a brief, ready-to-send follow-up email summarizing the meeting and next steps."
     )
+
+    fun buildSmartModeSystemPrompt(
+        mode: com.ikykalok.notype.data.SmartDictationMode,
+        customSystemPrompt: String = "",
+        outputLanguage: String = "",
+        dictationLanguageName: String = "",
+        vocabularyTerms: List<String> = emptyList(),
+        smartFormatting: Boolean = true,
+        romanScriptHindi: Boolean = false
+    ): String {
+        val base = buildCleanupSystemPrompt(
+            customSystemPrompt = customSystemPrompt,
+            outputLanguage = outputLanguage,
+            dictationLanguageName = dictationLanguageName,
+            vocabularyTerms = vocabularyTerms,
+            smartFormatting = smartFormatting,
+            romanScriptHindi = romanScriptHindi || mode == com.ikykalok.notype.data.SmartDictationMode.CHAT_HINGLISH
+        )
+        val modeAddendum = when (mode) {
+            com.ikykalok.notype.data.SmartDictationMode.TURBO ->
+                ""
+            com.ikykalok.notype.data.SmartDictationMode.CHAT_HINGLISH ->
+                "\n\nMode: CHAT / HINGLISH. Keep the tone warm, natural, and concise for instant messaging. Remove filler words (\"um\", \"uh\", \"matlab\"). If Hindi and English are mixed, write smooth Roman Hinglish (Latin script) unless pure Devanagari was requested."
+            com.ikykalok.notype.data.SmartDictationMode.CLEAN ->
+                ""
+            com.ikykalok.notype.data.SmartDictationMode.PROFESSIONAL ->
+                "\n\nMode: PROFESSIONAL / EMAIL. Format rough spoken thoughts into crisp, polite, well-structured professional prose or email paragraphs while preserving every fact, date, and number."
+            com.ikykalok.notype.data.SmartDictationMode.BULLETS ->
+                "\n\nMode: BULLETS & NOTES. Convert the spoken items, ideas, or tasks into clean Markdown bullet points (`- `) or numbered steps (`1. `) with zero extra commentary."
+            com.ikykalok.notype.data.SmartDictationMode.CODE ->
+                "\n\nMode: CODE & PROMPT. Preserve camelCase, snake_case, kebab-case, CLI flags, file paths, JSON keys, and technical symbols verbatim. Never alter code identifiers or numbers."
+            com.ikykalok.notype.data.SmartDictationMode.TRANSLATE,
+            com.ikykalok.notype.data.SmartDictationMode.ASSISTANT ->
+                ""
+        }
+        return base + modeAddendum
+    }
 }

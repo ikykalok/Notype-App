@@ -98,7 +98,12 @@ class SettingsRepository(context: Context) {
             offlineHybridLlm = prefs.getBoolean(KEY_OFFLINE_HYBRID_LLM, false),
             offlineTdrzEnabled = prefs.getBoolean(KEY_OFFLINE_TDRZ, false),
             offlineIdleUnloadSeconds = prefs.getInt(KEY_OFFLINE_IDLE_UNLOAD, 300),
-            interleavedBatching = prefs.getBoolean(KEY_INTERLEAVED_BATCHING, true)
+            interleavedBatching = prefs.getBoolean(KEY_INTERLEAVED_BATCHING, true),
+            activeSmartMode = SmartDictationMode.fromId(prefs.getString(KEY_ACTIVE_SMART_MODE, SmartDictationMode.CLEAN.id)),
+            hideMicWhileTypingManually = prefs.getBoolean(KEY_HIDE_MIC_WHILE_TYPING, false),
+            perAppAutoModeEnabled = prefs.getBoolean(KEY_PER_APP_AUTO_MODE, true),
+            perAppModeMapJson = prefs.getString(KEY_PER_APP_MODE_MAP, "{}") ?: "{}",
+            spokenCommandsEnabled = prefs.getBoolean(KEY_SPOKEN_COMMANDS, true)
         )
     }
 
@@ -145,6 +150,11 @@ class SettingsRepository(context: Context) {
             .putBoolean(KEY_OFFLINE_TDRZ, s.offlineTdrzEnabled)
             .putInt(KEY_OFFLINE_IDLE_UNLOAD, s.offlineIdleUnloadSeconds)
             .putBoolean(KEY_INTERLEAVED_BATCHING, s.interleavedBatching)
+            .putString(KEY_ACTIVE_SMART_MODE, s.activeSmartMode.id)
+            .putBoolean(KEY_HIDE_MIC_WHILE_TYPING, s.hideMicWhileTypingManually)
+            .putBoolean(KEY_PER_APP_AUTO_MODE, s.perAppAutoModeEnabled)
+            .putString(KEY_PER_APP_MODE_MAP, s.perAppModeMapJson)
+            .putBoolean(KEY_SPOKEN_COMMANDS, s.spokenCommandsEnabled)
             .apply()
     }
 
@@ -190,5 +200,10 @@ class SettingsRepository(context: Context) {
         private const val KEY_OFFLINE_TDRZ = "offline_tdrz_enabled"
         private const val KEY_OFFLINE_IDLE_UNLOAD = "offline_idle_unload_s"
         private const val KEY_INTERLEAVED_BATCHING = "interleaved_batching"
+        private const val KEY_ACTIVE_SMART_MODE = "active_smart_mode"
+        private const val KEY_HIDE_MIC_WHILE_TYPING = "hide_mic_while_typing"
+        private const val KEY_PER_APP_AUTO_MODE = "per_app_auto_mode"
+        private const val KEY_PER_APP_MODE_MAP = "per_app_mode_map"
+        private const val KEY_SPOKEN_COMMANDS = "spoken_commands"
     }
 }

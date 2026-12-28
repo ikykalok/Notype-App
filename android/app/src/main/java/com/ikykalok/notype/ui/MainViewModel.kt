@@ -52,6 +52,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -67,7 +68,9 @@ data class SystemStatusSnapshot(
     val hasOverlayPermission: Boolean = false,
     val isImeEnabled: Boolean = false,
     val isAccessibilityEnabled: Boolean = false,
-    val isOverlayRunning: Boolean = false
+    val isAccessibilityEnabled: Boolean = false,
+    val isOverlayRunning: Boolean = false,
+    val isBatteryOptimizationIgnored: Boolean = true
 )
 
 enum class DictationUiState { IDLE, RECORDING, PROCESSING }
@@ -90,6 +93,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val runLogs: StateFlow<List<RunLogEntity>> = runLogDao.observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val speedStats: StateFlow<com.ikykalok.notype.pipeline.LocalSpeedStats> = runLogs
+        .map { com.ikykalok.notype.pipeline.LocalSpeedStats.fromRunLogs(it) }
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5000),
+            com.ikykalok.notype.pipeline.LocalSpeedStats(0, 0, 0)
+        )
     val drafts: StateFlow<List<TypewriterDraftEntity>> = draftDao.observeActive()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val snippets: StateFlow<List<VoiceSnippetEntity>> = snippetDao.observeAll()
@@ -198,19 +208,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             enabledA11y.contains(a11yFull, ignoreCase = true) ||
             NotypeAccessibilityService.instance != null
 
+        val pm = ctx.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+        val isBatteryIgnored = pm.isIgnoringBatteryOptimizations(ctx.packageName)
+
         _systemStatus.value = SystemStatusSnapshot(
             hasMicPermission = hasMic,
             hasNotificationPermission = hasNotifications,
             hasOverlayPermission = hasOverlay,
             isImeEnabled = isImeEnabled,
             isAccessibilityEnabled = isA11y,
-            isOverlayRunning = FloatingOverlayService.isRunning
+            isOverlayRunning = FloatingOverlayService.isRunning,
+            isBatteryOptimizationIgnored = isBatteryIgnored
         )
     }
 
     fun setHomeMode(mode: DictationMode) {
         _homeMode.value = mode
         settingsRepo.update { it.copy(translationMode = (mode == DictationMode.TRANSLATE)) }
+    }
+
+    fun setSmartMode(mode: com.ikykalok.notype.data.SmartDictationMode) {
+        _homeMode.value = when (mode) {
+            com.ikykalok.notype.data.SmartDictationMode.TRANSLATE -> DictationMode.TRANSLATE
+            com.ikykalok.notype.data.SmartDictationMode.ASSISTANT -> DictationMode.ASSISTANT
+            else -> DictationMode.DICTATE
+        }
+        settingsRepo.update {
+            it.copy(
+                activeSmartMode = mode,
+                translationMode = (mode == com.ikykalok.notype.data.SmartDictationMode.TRANSLATE)
+            )
+        }
     }
 
     fun clearAssistantResponse() {
@@ -380,6 +408,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         if (_dictationState.value != DictationUiState.IDLE) return
         pendingStopAfterStart = false
+        container.dictationCoordinator.prewarmActiveHost()
         val currentSettings = settingsRepo.current
         _homeStatusMessage.value = null
         _liveStreamingText.value = ""

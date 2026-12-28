@@ -1,7 +1,18 @@
 # Notype Release Notes
 
-All notable cross-platform releases for **Notype** (Android, Windows, macOS, and Linux).
+All notable releases for **Notype for Android**.
 Zero accounts, zero telemetry, zero ads — 100% private BYOK & Offline dictation.
+
+## v1.0.3
+
+### Highlights
+- **Rock-Solid Auto-Show Typing Mic (`TYPE_ACCESSIBILITY_OVERLAY`):** Rebuilt the smart floating mic directly inside `NotypeAccessibilityService` using `TYPE_ACCESSIBILITY_OVERLAY` + dual-signal IME & editable-node detection, eliminating Android 14/15/16 background `ForegroundServiceStartNotAllowedException` blocks! Stays 100% hidden while browsing apps and appears immediately when you tap any text box in WhatsApp, Telegram, Chrome, Gmail, or Notes. Includes live Accessibility/Mic/Battery status and an in-app **Tap here to test Auto-Show Mic** box.
+- **8 Smart Dictation Modes + Per-App Memory:** Added horizontal quick-mode pills across Home, Voice Keyboard, and the Floating Mic pill: **⚡ Turbo (Instant <5ms)**, **💬 Chat / Hinglish**, **✨ Clean**, **👔 Pro**, **📝 Bullets**, **💻 Code**, **🌍 Translate**, and **🤖 Assistant**, with automatic Per-App Mode Memory, Spoken Commands (*"new line"*, *"new paragraph"*, *"scratch that"*), 3s **Undo** / 6s **Paste Again** chips, and local weekly **WPM / time-saved** stats.
+- **Ultra-Fast & Hyper-Accurate Engine:** Added async TLS/HTTP2 host pre-warming the instant you tap record, `<150ms` silent-tap auto-skip, `whisper.cpp` Flash Attention (`cparams.flash_attn = true`) + ARM64 `armv8.2-a+fp16+dotprod` optimizations, and bounded `max_tokens` for snappy Groq / FreeLLMAPI responses.
+- **100% Android-Only Focus:** Removed desktop codebases and CI jobs; streamlined GitHub Actions to build and publish signed `Notype v1.0.3.apk` cleanly in place (`versionCode=10003`, same permanent signing certificate).
+
+### Platform Downloads
+- **Android:** `Notype v1.0.3.apk` (Signed with permanent certificate — upgrades cleanly over `v1.0.0`–`v1.0.2` without uninstalling!)
 
 ## v1.0.2
 

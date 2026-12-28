@@ -18,6 +18,7 @@ Java_com_ikykalok_notype_offline_WhisperCppLib_nativeInitContext(
     if (!modelPath) return 0;
     const char *pathChars = env->GetStringUTFChars(modelPath, nullptr);
     struct whisper_context_params cparams = whisper_context_default_params();
+    cparams.flash_attn = true;
     struct whisper_context *ctx = whisper_init_from_file_with_params(pathChars, cparams);
     env->ReleaseStringUTFChars(modelPath, pathChars);
     return reinterpret_cast<jlong>(ctx);
@@ -71,6 +72,7 @@ Java_com_ikykalok_notype_offline_WhisperCppLib_nativeFullTranscribe(
 
     struct whisper_full_params params = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
     params.n_threads = std::max(1, static_cast<int>(numThreads));
+    params.greedy.best_of = 1;
     params.translate = (translate == JNI_TRUE);
     params.tdrz_enable = (tdrzEnable == JNI_TRUE);
     params.token_timestamps = (tokenTimestamps == JNI_TRUE);
@@ -83,6 +85,7 @@ Java_com_ikykalok_notype_offline_WhisperCppLib_nativeFullTranscribe(
     params.print_special = false;
     params.print_timestamps = false;
     params.suppress_blank = true;
+    params.suppress_nst = true;
     params.temperature = 0.0f;
     params.temperature_inc = 0.2f;
     params.entropy_thold = 2.4f;
