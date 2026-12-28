@@ -68,7 +68,6 @@ data class SystemStatusSnapshot(
     val hasOverlayPermission: Boolean = false,
     val isImeEnabled: Boolean = false,
     val isAccessibilityEnabled: Boolean = false,
-    val isAccessibilityEnabled: Boolean = false,
     val isOverlayRunning: Boolean = false,
     val isBatteryOptimizationIgnored: Boolean = true
 )
