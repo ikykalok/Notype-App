@@ -23,6 +23,7 @@ import com.ikykalok.notype.network.ProviderApiException
 import com.ikykalok.notype.network.WhisperFlowClient
 import com.ikykalok.notype.offline.OfflineWhisperEngine
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
